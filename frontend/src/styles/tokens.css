@@ -1,0 +1,31 @@
+:root {
+  color-scheme: dark;
+  --bg-canvas: #070d18;
+  --bg-surface: #0e1729;
+  --bg-elevated: #152238;
+  --bg-interactive: #1c2c47;
+  --border-subtle: #263854;
+  --border-strong: #3d5880;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --accent-cyan: #22d3ee;
+  --accent-blue: #38bdf8;
+  --accent-emerald: #10b981;
+  --accent-amber: #f59e0b;
+  --accent-rose: #fb7185;
+  --focus-ring: #38bdf8;
+  --target-size: 28px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --scrollbar-thumb: #3b5274;
+  --scrollbar-track: #0b1322;
+  accent-color: var(--accent-cyan);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+}

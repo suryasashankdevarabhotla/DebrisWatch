@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="DebrisWatch orbital safety icon">
+  <defs>
+    <radialGradient id="earthGrad" cx="42%" cy="38%" r="62%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="55%" stop-color="#0369a1"/>
+      <stop offset="100%" stop-color="#0a1628"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="#09101d"/>
+  <circle cx="256" cy="256" r="142" fill="url(#earthGrad)" stroke="#7dd3fc" stroke-opacity="0.35" stroke-width="4"/>
+  <ellipse cx="256" cy="256" rx="206" ry="76" transform="rotate(-24 256 256)" fill="none" stroke="#38bdf8" stroke-width="10" stroke-dasharray="14 10" stroke-linecap="round"/>
+  <ellipse cx="256" cy="256" rx="194" ry="86" transform="rotate(32 256 256)" fill="none" stroke="#f59e0b" stroke-width="8" stroke-opacity="0.85"/>
+  <circle cx="386" cy="174" r="16" fill="#22d3ee" stroke="#09101d" stroke-width="5"/>
+  <polygon points="150,152 168,176 132,176" fill="#f97316" stroke="#09101d" stroke-width="4"/>
+</svg>
