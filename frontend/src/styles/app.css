@@ -905,16 +905,69 @@ body,
     display: none;
   }
 
+  .top-header {
+    padding: 5px 8px;
+    gap: 4px;
+  }
+
+  .brand-subtitle {
+    display: none;
+  }
+
+  .replay-nav,
+  .header-controls {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-inline-size: 100%;
+    padding-bottom: 2px;
+  }
+
+  .replay-nav > *,
+  .header-controls > *,
+  .variant-group > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
   .workspace-grid {
     grid-template-columns: 1fr;
-    grid-template-rows: 1fr auto;
+    grid-template-rows: minmax(0, 1fr) auto;
     grid-template-areas:
       "main"
       "sheet";
   }
 
   .center-stage {
-    grid-template-rows: auto 1fr auto;
+    grid-template-rows: auto minmax(130px, 1fr) auto;
+    overflow: hidden;
+    min-block-size: 0;
+  }
+
+  .viewport-frame {
+    min-block-size: 130px;
+  }
+
+  .playback-bar {
+    padding: 5px 8px;
+    gap: 4px;
+  }
+
+  .playback-row-top {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .playback-buttons,
+  .playback-actions,
+  .view-switch {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+
+  .playback-buttons > *,
+  .playback-actions > * {
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .mobile-sheet {
@@ -936,11 +989,11 @@ body,
   }
 
   .mobile-sheet.snap-half {
-    block-size: 42dvh;
+    block-size: min(35dvh, 300px);
   }
 
   .mobile-sheet.snap-full {
-    block-size: 72dvh;
+    block-size: 62dvh;
   }
 
   .sheet-grab-bar {

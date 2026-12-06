@@ -64,6 +64,11 @@ export function App() {
       ? window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false
       : false
   );
+  const [isCompactLayout, setIsCompactLayout] = useState<boolean>(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia?.("(max-width: 1023px)")?.matches ?? false
+      : false
+  );
   const [openDialog, setOpenDialog] = useState<"install" | "attribution" | "custom-tle" | null>(null);
   const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null);
 
@@ -81,6 +86,10 @@ export function App() {
     const onMotionChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
     motionMq?.addEventListener?.("change", onMotionChange);
 
+    const layoutMq = window.matchMedia?.("(max-width: 1023px)");
+    const onLayoutChange = (e: MediaQueryListEvent) => setIsCompactLayout(e.matches);
+    layoutMq?.addEventListener?.("change", onLayoutChange);
+
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setInstallPromptEvent(e as BeforeInstallPromptEvent);
@@ -92,6 +101,7 @@ export function App() {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       motionMq?.removeEventListener?.("change", onMotionChange);
+      layoutMq?.removeEventListener?.("change", onLayoutChange);
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
     };
   }, []);
@@ -300,16 +310,18 @@ export function App() {
         </main>
       ) : (
         <div className="workspace-grid">
-          <div className="desktop-left-rail">
-            <AlertsSidebar
-              alerts={scenario.alerts}
-              selectedAlertId={selectedAlert?.alert_id ?? null}
-              onSelectAlert={setSelectedAlertId}
-              showAllCatalog={showAllCatalog}
-              onToggleShowAllCatalog={() => setShowAllCatalog((v) => !v)}
-              objectCount={scenario.objects.length}
-            />
-          </div>
+          {!isCompactLayout && (
+            <div className="desktop-left-rail">
+              <AlertsSidebar
+                alerts={scenario.alerts}
+                selectedAlertId={selectedAlert?.alert_id ?? null}
+                onSelectAlert={setSelectedAlertId}
+                showAllCatalog={showAllCatalog}
+                onToggleShowAllCatalog={() => setShowAllCatalog((v) => !v)}
+                objectCount={scenario.objects.length}
+              />
+            </div>
+          )}
 
           <main id="main-viewport" className="center-stage" tabIndex={-1}>
             <div className="scenario-banner">
@@ -347,19 +359,21 @@ export function App() {
               )}
             </div>
 
-            <div className="desktop-chart-wrap">
-              <DistanceChart
-                windowStartUtc={scenario.window_start_utc}
-                durationS={scenario.duration_s}
-                alert={selectedAlert}
-                selectedOption={selectedOption}
-                clockOffsetS={clockOffsetS}
-                onScrub={(off) => {
-                  setIsPlaying(false);
-                  setClockOffsetS(off);
-                }}
-              />
-            </div>
+            {!isCompactLayout && (
+              <div className="desktop-chart-wrap">
+                <DistanceChart
+                  windowStartUtc={scenario.window_start_utc}
+                  durationS={scenario.duration_s}
+                  alert={selectedAlert}
+                  selectedOption={selectedOption}
+                  clockOffsetS={clockOffsetS}
+                  onScrub={(off) => {
+                    setIsPlaying(false);
+                    setClockOffsetS(off);
+                  }}
+                />
+              </div>
+            )}
 
             <PlaybackBar
               windowStartUtc={scenario.window_start_utc}
@@ -383,38 +397,42 @@ export function App() {
             />
           </main>
 
-          <div className="desktop-right-rail">
-            <EventDetailsPanel
-              alert={selectedAlert}
+          {!isCompactLayout && (
+            <div className="desktop-right-rail">
+              <EventDetailsPanel
+                alert={selectedAlert}
+                secondaryObject={secondaryObject}
+                avoidance={scenario.avoidance}
+                variantComparison={scenario.variant_comparison}
+                activeVariant={scenario.tracking_variant}
+                selectedOptionId={selectedOption?.option_id ?? null}
+                clockOffsetS={clockOffsetS}
+                onSelectOption={setSelectedOptionId}
+                onSelectVariant={setVariant}
+                onFlyToEncounter={() => setViewMode("encounter")}
+              />
+            </div>
+          )}
+
+          {isCompactLayout && (
+            <MobileBottomSheet
+              scenario={scenario}
+              selectedAlert={selectedAlert}
               secondaryObject={secondaryObject}
-              avoidance={scenario.avoidance}
-              variantComparison={scenario.variant_comparison}
-              activeVariant={scenario.tracking_variant}
-              selectedOptionId={selectedOption?.option_id ?? null}
+              selectedOption={selectedOption}
               clockOffsetS={clockOffsetS}
+              showAllCatalog={showAllCatalog}
+              onSelectAlert={setSelectedAlertId}
               onSelectOption={setSelectedOptionId}
               onSelectVariant={setVariant}
+              onToggleShowAllCatalog={() => setShowAllCatalog((v) => !v)}
               onFlyToEncounter={() => setViewMode("encounter")}
+              onScrub={(off) => {
+                setIsPlaying(false);
+                setClockOffsetS(off);
+              }}
             />
-          </div>
-
-          <MobileBottomSheet
-            scenario={scenario}
-            selectedAlert={selectedAlert}
-            secondaryObject={secondaryObject}
-            selectedOption={selectedOption}
-            clockOffsetS={clockOffsetS}
-            showAllCatalog={showAllCatalog}
-            onSelectAlert={setSelectedAlertId}
-            onSelectOption={setSelectedOptionId}
-            onSelectVariant={setVariant}
-            onToggleShowAllCatalog={() => setShowAllCatalog((v) => !v)}
-            onFlyToEncounter={() => setViewMode("encounter")}
-            onScrub={(off) => {
-              setIsPlaying(false);
-              setClockOffsetS(off);
-            }}
-          />
+          )}
         </div>
       )}
 

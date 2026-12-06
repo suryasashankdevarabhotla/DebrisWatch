@@ -1,0 +1,26 @@
+# Data, Imagery, and Library Attribution
+
+DebrisWatch is built exclusively for **civilian orbital safety education and collision-avoidance simulation**. All avoidance maneuvers are simulated; DebrisWatch never connects to or commands any real spacecraft.
+
+## Public Data & Imagery
+
+| Asset | Source & Attribution | License / Terms | Usage in DebrisWatch |
+| :--- | :--- | :--- | :--- |
+| **Public Orbital Catalog Snapshot** | CelesTrak GP Public Catalog (`https://celestrak.org`), snapshot fetched `2026-12-06T06:07:30Z` | Publicly distributed GP element sets with attribution | `backend/data/public_tle_snapshot.tle` (32 free-flying & reference LEO payloads, rocket bodies, and debris from stations, weather, resource, Cosmos 2251, Fengyun 1C, Iridium 33, Cosmos 1408, and SL-16 R/B groups) |
+| **Earth Base Imagery (3D & 2D)** | Natural Earth II shaded relief & bathymetry (Tom Patterson, `naturalearthdata.com`), bundled via CesiumJS | Public Domain | Locally bundled under `/cesium/Assets/Textures/NaturalEarthII` (`tilemapresource.xml` + levels 0–2); zero live map servers or tokens required |
+
+## Open-Source Libraries & Guidance
+
+| Library / Tool | Version | License | Role |
+| :--- | :--- | :--- | :--- |
+| **React** & **React DOM** | `19.3.1` | MIT | Declarative UI shell, accessibility semantics, state orchestration |
+| **TypeScript** | `5.9.3` | Apache-2.0 | End-to-end typed API and offline bundle contracts |
+| **Vite** & **vite-plugin-static-copy** | `6.4.1` / `2.3.2` | MIT | Production build, code splitting, and local Cesium asset packaging |
+| **CesiumJS** | `1.148.1` | Apache-2.0 | 3D Earth-scale globe, solar lighting, orbit trails, and Encounter close-up view |
+| **Vitest** & **playwright-core** | `3.2.7` / `1.65.2` | MIT / Apache-2.0 | Unit tests and automated Chrome E2E / offline / FPS verification |
+| **FastAPI** & **Uvicorn** | `0.141.1` / `0.53.0` | MIT / BSD-3-Clause | Typed, versioned `/api/v1` simulation API |
+| **Pydantic** | `2.13.5` | MIT | Schema validation and offline snapshot bundle serialization |
+| **python-sgp4** (`sgp4`) | `2.27` | MIT | Standard NORAD SGP4/SDP4 orbital propagation for public TLEs |
+| **NumPy** & **SciPy** | `2.5.3` / `1.18.1` | BSD-3-Clause | `DOP853` numerical $J_2$+drag propagator, Brent TCA solver, 2D B-plane `erf` quadrature |
+| **pytest** & **httpx** | `9.1.1` / `0.28.1` | MIT / BSD-3-Clause | Scientific verification and FastAPI integration test suite |
+| **Modern Web Guidance** | Latest | Apache-2.0 | Informed native `<dialog>`, accessible tables, `:focus-visible`, dark `color-scheme`, reduced-motion, and Service Worker caching patterns |
