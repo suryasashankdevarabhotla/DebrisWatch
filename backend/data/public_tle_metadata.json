@@ -1,0 +1,231 @@
+{
+  "snapshot_utc": "2026-12-06T06:07:30Z",
+  "attribution": "Orbital element sets sourced from CelesTrak (https://celestrak.org) public GP catalog on 2026-12-06 UTC.",
+  "count": 32,
+  "objects": [
+    {
+      "norad_id": 25544,
+      "name": "ISS (ZARYA)",
+      "object_type": "PAYLOAD",
+      "source": "CelesTrak GP Public Snapshot (stations)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 48274,
+      "name": "CSS (TIANHE)",
+      "object_type": "PAYLOAD",
+      "source": "CelesTrak GP Public Snapshot (stations)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 49044,
+      "name": "ISS (NAUKA)",
+      "object_type": "PAYLOAD",
+      "source": "CelesTrak GP Public Snapshot (stations)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 53239,
+      "name": "CSS (WENTIAN)",
+      "object_type": "PAYLOAD",
+      "source": "CelesTrak GP Public Snapshot (stations)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 43013,
+      "name": "NOAA 20 (JPSS-1)",
+      "object_type": "PAYLOAD",
+      "source": "CelesTrak GP Public Snapshot (weather)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 54234,
+      "name": "NOAA 21 (JPSS-2)",
+      "object_type": "PAYLOAD",
+      "source": "CelesTrak GP Public Snapshot (weather)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 39084,
+      "name": "LANDSAT 8",
+      "object_type": "PAYLOAD",
+      "source": "CelesTrak GP Public Snapshot (resource)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 40697,
+      "name": "SENTINEL-2A",
+      "object_type": "PAYLOAD",
+      "source": "CelesTrak GP Public Snapshot (resource)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 42063,
+      "name": "SENTINEL-2B",
+      "object_type": "PAYLOAD",
+      "source": "CelesTrak GP Public Snapshot (resource)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 49260,
+      "name": "LANDSAT 9",
+      "object_type": "PAYLOAD",
+      "source": "CelesTrak GP Public Snapshot (resource)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 33757,
+      "name": "COSMOS 2251 DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (cosmos-2251-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 33758,
+      "name": "COSMOS 2251 DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (cosmos-2251-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 33760,
+      "name": "COSMOS 2251 DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (cosmos-2251-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 33761,
+      "name": "COSMOS 2251 DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (cosmos-2251-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 33762,
+      "name": "COSMOS 2251 DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (cosmos-2251-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 33764,
+      "name": "COSMOS 2251 DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (cosmos-2251-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 29733,
+      "name": "FENGYUN 1C DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (fengyun-1c-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 29734,
+      "name": "FENGYUN 1C DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (fengyun-1c-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 29735,
+      "name": "FENGYUN 1C DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (fengyun-1c-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 29736,
+      "name": "FENGYUN 1C DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (fengyun-1c-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 29737,
+      "name": "FENGYUN 1C DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (fengyun-1c-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 29738,
+      "name": "FENGYUN 1C DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (fengyun-1c-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 33773,
+      "name": "IRIDIUM 33 DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (iridium-33-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 33775,
+      "name": "IRIDIUM 33 DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (iridium-33-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 33776,
+      "name": "IRIDIUM 33 DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (iridium-33-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 33777,
+      "name": "IRIDIUM 33 DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (iridium-33-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 50032,
+      "name": "COSMOS 1408 DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (cosmos-1408-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 50621,
+      "name": "COSMOS 1408 DEB",
+      "object_type": "DEBRIS",
+      "source": "CelesTrak GP Public Snapshot (cosmos-1408-debris)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 22220,
+      "name": "SL-16 R/B",
+      "object_type": "ROCKET BODY",
+      "source": "CelesTrak GP Public Snapshot (CATNR=22220)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 25407,
+      "name": "SL-16 R/B",
+      "object_type": "ROCKET BODY",
+      "source": "CelesTrak GP Public Snapshot (CATNR=25407)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 26070,
+      "name": "SL-16 R/B",
+      "object_type": "ROCKET BODY",
+      "source": "CelesTrak GP Public Snapshot (CATNR=26070)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    },
+    {
+      "norad_id": 27006,
+      "name": "SL-16 R/B",
+      "object_type": "ROCKET BODY",
+      "source": "CelesTrak GP Public Snapshot (CATNR=27006)",
+      "snapshot_utc": "2026-12-06T06:07:30Z"
+    }
+  ]
+}
