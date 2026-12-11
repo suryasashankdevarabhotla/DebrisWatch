@@ -65,7 +65,7 @@ export async function loadScenarioSimulation(
   // Try live FastAPI backend first when browser is online, falling back seamlessly to offline bundle
   if (typeof navigator === "undefined" || navigator.onLine) {
     const apiAbort = new AbortController();
-    const timeoutId = setTimeout(() => apiAbort.abort(), 6000);
+    const timeoutId = setTimeout(() => apiAbort.abort(), 10000);
     const onExternalAbort = () => apiAbort.abort();
     signal?.addEventListener("abort", onExternalAbort, { once: true });
 
