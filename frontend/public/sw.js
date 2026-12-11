@@ -49,6 +49,10 @@ self.addEventListener("activate", (event) => {
           .map((key) => caches.delete(key))
       );
       await self.clients.claim();
+      const windowClients = await self.clients.matchAll({ type: "window" });
+      for (const client of windowClients) {
+        client.postMessage({ type: "OFFLINE_ACTIVATED", cacheName: CACHE_NAME });
+      }
     })()
   );
 });
@@ -61,13 +65,14 @@ self.addEventListener("message", (event) => {
         const urls = Array.isArray(PRECACHE_URLS) && PRECACHE_URLS.length > 0
           ? PRECACHE_URLS
           : ["/", "/index.html", "/manifest.webmanifest", "/data/offline-bundle.v1.json"];
-        const checks = await Promise.all(urls.map((u) => cache.match(u)));
-        const missing = urls.filter((_, idx) => !checks[idx]);
+        const cachedRequests = await cache.keys();
+        const cachedPaths = new Set(cachedRequests.map((req) => new URL(req.url).pathname));
+        const missing = urls.filter((u) => !cachedPaths.has(u));
         const ready = missing.length === 0 && urls.length > 0;
         const reply = {
           type: "OFFLINE_STATUS",
           ready,
-          cachedCount: checks.filter(Boolean).length,
+          cachedCount: urls.length - missing.length,
           totalCount: urls.length,
           missingCount: missing.length,
           cacheName: CACHE_NAME,

@@ -604,91 +604,91 @@ export function App() {
           )}
 
           <main id="main-viewport" className="center-stage" tabIndex={-1}>
-            {/* Upper-left Search & Catalogue Provenance Dock + Welcome Paths */}
-            <div className="viewport-overlay-top">
-              <SearchDock
-                objects={scenario.objects}
-                selectedObjectId={selectedObjectId}
-                plottedCount={workerFrame?.plottedCount ?? scenario.catalog_plotted_count ?? scenario.objects.length}
-                catalogTotalCount={scenario.catalog_total_count ?? scenario.objects.length}
-                failedCount={workerFrame?.failedCount ?? scenario.catalog_failed_count ?? 0}
-                sourceName={scenario.catalog_source_name || scenario.data_source_label}
-                fetchUtc={scenario.catalog_fetch_utc || scenario.window_start_utc}
-                currentClockUtc={currentClockUtc}
-                isOfflineSnapshot={dataOrigin === "offline-snapshot" || !isOnline}
-                canGoBackView={canGoBackView}
-                alertsOpen={alertsDrawerOpen}
-                alertCount={scenario.alerts.length + healthResult.active_alerts.length}
-                isCompact={isCompactLayout}
-                onSelectObject={(oid) => handleSelectObjectAndFly(oid)}
-                onShowWholeEarth={() => {
-                  setViewMode("globe");
-                  issueCameraCommand("whole-earth");
-                }}
-                onPreviousView={() => issueCameraCommand("previous")}
-                onToggleAlerts={() => setAlertsDrawerOpen((o) => !o)}
-              />
-
-              {!firstVisitDismissed && (
-                <aside className="glass-panel onboarding-card" aria-label="Quick Start Guide">
-                  <div className="onboarding-head">
-                    <span className="onboarding-tip">
-                      Drag to rotate Earth. Hover or tap a satellite to inspect it.
-                    </span>
-                    <button
-                      type="button"
-                      className="glass-icon-btn"
-                      onClick={() => setFirstVisitDismissed(true)}
-                      aria-label="Dismiss tip"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <div className="onboarding-actions">
-                    <button
-                      type="button"
-                      className="glass-btn btn-xs"
-                      onClick={() => {
-                        setFirstVisitDismissed(true);
-                        document.getElementById("sat-search-input")?.focus();
-                      }}
-                    >
-                      Explore satellites
-                    </button>
-                    <button
-                      type="button"
-                      className="glass-btn btn-xs"
-                      onClick={() => {
-                        setFirstVisitDismissed(true);
-                        setAlertsDrawerOpen(true);
-                      }}
-                    >
-                      Investigate an encounter
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-primary btn-xs"
-                      onClick={handleTrySimulatedEncounter}
-                    >
-                      Try a simulated encounter
-                    </button>
-                  </div>
-                </aside>
-              )}
-
-              {!isCompactLayout && selectedObject && (
-                <SatellitePinnedCard
-                  object={selectedObject}
-                  liveState={workerFrame?.states[selectedObject.object_id] ?? null}
-                  conjunctionAlerts={alertsForObject(selectedObject.object_id)}
-                  healthAlerts={healthAlertsForObject(selectedObject.object_id)}
-                  onDismiss={() => setSelectedObjectId(null)}
-                  onFocusAlert={(aid) => handleSelectAlertAndFocus(aid)}
-                />
-              )}
-            </div>
-
             <div className="viewport-frame">
+              {/* Upper-left Search & Catalogue Provenance Dock + Welcome Paths */}
+              <div className="viewport-overlay-top">
+                <SearchDock
+                  objects={scenario.objects}
+                  selectedObjectId={selectedObjectId}
+                  plottedCount={workerFrame?.plottedCount ?? scenario.catalog_plotted_count ?? scenario.objects.length}
+                  catalogTotalCount={scenario.catalog_total_count ?? scenario.objects.length}
+                  failedCount={workerFrame?.failedCount ?? scenario.catalog_failed_count ?? 0}
+                  sourceName={scenario.catalog_source_name || scenario.data_source_label}
+                  fetchUtc={scenario.catalog_fetch_utc || scenario.window_start_utc}
+                  currentClockUtc={currentClockUtc}
+                  isOfflineSnapshot={dataOrigin === "offline-snapshot" || !isOnline}
+                  canGoBackView={canGoBackView}
+                  alertsOpen={alertsDrawerOpen}
+                  alertCount={scenario.alerts.length + healthResult.active_alerts.length}
+                  isCompact={isCompactLayout}
+                  onSelectObject={(oid) => handleSelectObjectAndFly(oid)}
+                  onShowWholeEarth={() => {
+                    setViewMode("globe");
+                    issueCameraCommand("whole-earth");
+                  }}
+                  onPreviousView={() => issueCameraCommand("previous")}
+                  onToggleAlerts={() => setAlertsDrawerOpen((o) => !o)}
+                />
+
+                {!firstVisitDismissed && (
+                  <aside className="glass-panel onboarding-card" aria-label="Quick Start Guide">
+                    <div className="onboarding-head">
+                      <span className="onboarding-tip">
+                        Drag to rotate Earth. Hover or tap a satellite to inspect it.
+                      </span>
+                      <button
+                        type="button"
+                        className="glass-icon-btn"
+                        onClick={() => setFirstVisitDismissed(true)}
+                        aria-label="Dismiss tip"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="onboarding-actions">
+                      <button
+                        type="button"
+                        className="glass-btn btn-xs"
+                        onClick={() => {
+                          setFirstVisitDismissed(true);
+                          document.getElementById("sat-search-input")?.focus();
+                        }}
+                      >
+                        Explore satellites
+                      </button>
+                      <button
+                        type="button"
+                        className="glass-btn btn-xs"
+                        onClick={() => {
+                          setFirstVisitDismissed(true);
+                          setAlertsDrawerOpen(true);
+                        }}
+                      >
+                        Investigate an encounter
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-primary btn-xs"
+                        onClick={handleTrySimulatedEncounter}
+                      >
+                        Try a simulated encounter
+                      </button>
+                    </div>
+                  </aside>
+                )}
+
+                {!isCompactLayout && selectedObject && (
+                  <SatellitePinnedCard
+                    object={selectedObject}
+                    liveState={workerFrame?.states[selectedObject.object_id] ?? null}
+                    conjunctionAlerts={alertsForObject(selectedObject.object_id)}
+                    healthAlerts={healthAlertsForObject(selectedObject.object_id)}
+                    onDismiss={() => setSelectedObjectId(null)}
+                    onFocusAlert={(aid) => handleSelectAlertAndFocus(aid)}
+                  />
+                )}
+              </div>
+
               {use2D ? (
                 <Fallback2DView
                   scenario={scenario}

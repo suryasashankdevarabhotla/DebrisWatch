@@ -7,7 +7,7 @@ This report records only directly observed test outcomes, reference comparisons,
 ## 1. Scientific & Functional Validation (Backend `pytest`)
 
 Command executed: `.\.venv\Scripts\python.exe -m pytest backend\tests -v`
-Result: **36 passed, 0 failed** (`65.30 s`, schema `1.1.0`).
+Result: **36 passed, 0 failed** (`68.86 s`, schema `1.1.0`).
 
 ### Summary of Verified Reference & Edge Cases
 
@@ -57,22 +57,22 @@ Result: **36 passed, 0 failed** (`65.30 s`, schema `1.1.0`).
 ## 2. Frontend Unit & Browser E2E / Performance Measurements
 
 ### Frontend Unit Tests (`cd frontend && npm.cmd test`)
-- `tests/math.test.ts` (3 tests) + `tests/client.test.ts` (1 test) + `tests/v2.test.ts` (4 tests): **8 passed, 0 failed** (`1.63 s`).
+- `tests/math.test.ts` (3 tests) + `tests/client.test.ts` (1 test) + `tests/v2.test.ts` (4 tests): **8 passed, 0 failed** (`2.12 s`).
 
 ### Production Build (`npm.cmd run build`)
 - `dist/index.html`: `1.04 kB` (gzip `0.55 kB`)
 - `dist/assets/orbitWorker-*.js`: `23.91 kB` (ES module Web Worker with `satellite.js`)
 - `dist/assets/index-*.css`: `49.18 kB` (gzip `10.94 kB`)
-- `dist/assets/index-*.js`: `308.76 kB` + `343.45 kB` (gzip `111.28 kB` for lazy chunk)
+- `dist/assets/index-*.js`: `308.76 kB` + `343.85 kB` (gzip `111.39 kB` for lazy chunk)
 - `dist/assets/cesium-*.js`: `4,258.27 kB` (gzip `1,144.08 kB`)
-- Service worker precache manifest (`dist/sw.js`): **355 entries** (`debriswatch-v1-529b6eeaa73d`, including app shell, icons, Natural Earth II tiles, Cesium assets/workers, and `offline-bundle.v1.json` at `12,836.9 KB`, schema `1.1.0`).
+- Service worker precache manifest (`dist/sw.js`): **355 entries** (`debriswatch-v1-acb732d8298d`, including app shell, icons, Natural Earth II tiles, Cesium assets/workers, and `offline-bundle.v1.json` at `12,836.9 KB`, schema `1.1.0`).
 
-### Real Chrome E2E, Performance & Offline Measurements (`scripts/perf_e2e_verify.mjs`, `2026-12-11T06:02:31Z`)
+### Real Chrome E2E, Performance & Offline Measurements (`scripts/perf_e2e_verify.mjs`, `2026-12-11T06:10:15Z`)
 
 | Test Environment | Browser / Build | Resolution & Catalog Size | Quality Mode | Measured Result | Target Comparison |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Windows Desktop (3D WebGL)** | Chrome `158.0.8127.108` | `1440x900` · `32/32` plotted objects | `Balanced` | **`36.7 FPS`** (`93` frames / `2534 ms`), `catalogLoadMs: 3802` (`Local snapshot` via FastAPI), `0` horizontal overflow, `low-graphics` blur-off verified | Exceeds 30 FPS target |
-| **Emulated Android Phone (Portrait & Landscape)** | Chrome `158.0.8127.108` (DevTools mobile emulation, `hasTouch=true`) | `412x915` / `915x412` | `Fast` (auto-selected) | **`56.4 FPS`** (`141` frames / `2500 ms`), `44 px` touch targets, `398 px` visible globe, `0` horizontal overflow (`Summary`, `Orbit`, `Alerts (29)` tabs) | Exceeds 30 FPS target *(emulated)* |
+| **Windows Desktop (3D WebGL)** | Chrome `158.0.8127.108` | `1440x900` · `32/32` plotted objects | `Balanced` | **`36.6 FPS`** (`92` frames / `2517 ms`), `catalogLoadMs: 3540` (`Local snapshot` via FastAPI), `0` horizontal overflow, `low-graphics` blur-off verified | Exceeds 30 FPS target |
+| **Emulated Android Phone (Portrait & Landscape)** | Chrome `158.0.8127.108` (DevTools mobile emulation, `hasTouch=true`) | `412x915` / `915x412` | `Fast` (auto-selected) | **`57.2 FPS`** (`143` frames / `2500 ms`), `44 px` touch targets, `398 px` visible globe, `0` horizontal overflow (`Summary`, `Orbit`, `Alerts (29)` tabs) | Exceeds 30 FPS target *(emulated)* |
 | **2D Fallback (`?mode=2d`)** | Chrome `158.0.8127.108` | `1440x900` | N/A (2D Canvas) | `2D Fallback Mode` badge, `Plotted: 32/32`, `SENTINEL-2B` search & pinned card verified | Verified |
 | **Critical 8/8 Interactive Workflows** | Chrome `158.0.8127.108` | `1440x900` & `412x915` | `Balanced` / `Fast` | First-screen onboarding, `ISS (ZARYA)` (`25544`) card, `Previous view` & dismiss, two-pass pair (`01:52:38Z` vs `06:15:20Z`), health dedup/unknown cause/expiry, Beta vs Alpha burn isolation & TCA `00:00:00` -> `Time since closest approach`, INR `₹2,300` calculator + negative rejection, Custom TLE -> `Reset` restore (`errors: []`) | `8/8` passed |
 | **Offline Smoke Test** | Chrome `158.0.8127.108` (`setOffline=true`, FastAPI stopped) | `1440x900` | `Balanced` | `Offline demo ready` observed; reloaded offline, `Saved simulation` label shown, `ISS (ZARYA)` search and all replays worked (`errors: []`) | Verified |

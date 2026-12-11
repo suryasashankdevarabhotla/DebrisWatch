@@ -198,27 +198,53 @@ export function registerOfflineServiceWorker(
   }
 
   let disposed = false;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
   const safeSet = (s: OfflineCacheStatus) => {
     if (!disposed) onStatusChange(s);
+    if (s === "ready" || s === "error") {
+      if (pollTimer !== null) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
   };
 
   const verifyAndUpdate = async () => {
     const ready = await checkOfflineCacheReady();
-    safeSet(ready ? "ready" : "preparing");
+    if (ready) {
+      safeSet("ready");
+    }
+  };
+
+  const watchWorker = (worker: ServiceWorker | null) => {
+    if (!worker) return;
+    worker.addEventListener("statechange", () => {
+      if (worker.state === "activated") {
+        void verifyAndUpdate();
+      }
+    });
   };
 
   safeSet("preparing");
+  let pollCount = 0;
+  pollTimer = setInterval(() => {
+    pollCount += 1;
+    if (pollCount > 20) {
+      if (pollTimer !== null) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      return;
+    }
+    void verifyAndUpdate();
+  }, 1500);
+
   navigator.serviceWorker
     .register("/sw.js")
     .then(async (reg) => {
-      const installing = reg.installing;
-      if (installing) {
-        installing.addEventListener("statechange", () => {
-          if (installing.state === "activated") {
-            void verifyAndUpdate();
-          }
-        });
-      }
+      watchWorker(reg.installing);
+      watchWorker(reg.waiting);
+      reg.addEventListener("updatefound", () => watchWorker(reg.installing));
       await navigator.serviceWorker.ready;
       await verifyAndUpdate();
     })
@@ -227,9 +253,20 @@ export function registerOfflineServiceWorker(
     });
 
   const onController = () => void verifyAndUpdate();
+  const onSwMessage = (ev: MessageEvent) => {
+    if (ev.data?.type === "OFFLINE_ACTIVATED") {
+      void verifyAndUpdate();
+    }
+  };
   navigator.serviceWorker.addEventListener("controllerchange", onController);
+  navigator.serviceWorker.addEventListener("message", onSwMessage);
   return () => {
     disposed = true;
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
     navigator.serviceWorker.removeEventListener("controllerchange", onController);
+    navigator.serviceWorker.removeEventListener("message", onSwMessage);
   };
 }
