@@ -8,12 +8,28 @@ import type {
   ObjectType,
   QualityPreset,
   ScenarioSimulationResult,
+  WorkerFrameSnapshot,
 } from "../types/api";
 
 export type ViewMode = "globe" | "encounter";
 
+export interface CameraCommand {
+  type: "whole-earth" | "fly-satellite" | "encounter" | "previous";
+  objectId?: string;
+  seq: number;
+}
+
+interface SavedCameraPose {
+  position: Cesium.Cartesian3;
+  direction: Cesium.Cartesian3;
+  up: Cesium.Cartesian3;
+}
+
 interface GlobeViewProps {
   scenario: ScenarioSimulationResult;
+  workerFrame: WorkerFrameSnapshot | null;
+  selectedObjectId: string | null;
+  selectedOrbitRing: Array<[number, number, number]>;
   selectedAlert: ConjunctionAlert | null;
   selectedOption: ManeuverOption | null;
   clockOffsetS: number;
@@ -21,7 +37,11 @@ interface GlobeViewProps {
   qualityPreset: QualityPreset;
   showAllCatalog: boolean;
   reducedMotion: boolean;
-  onSelectSecondary: (objectId: string) => void;
+  isCompactLayout: boolean;
+  cameraCommand: CameraCommand | null;
+  onCameraHistoryChange: (canGoBack: boolean) => void;
+  onHoverObject: (objectId: string | null, clientX: number, clientY: number) => void;
+  onSelectObject: (objectId: string | null) => void;
   onWebGLError?: () => void;
 }
 
@@ -29,22 +49,22 @@ const MARKER_DATA_URIS: Record<ObjectType, string> = {
   CIVILIAN_SATELLITE:
     "data:image/svg+xml;utf8," +
     encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36"><rect x="3" y="13" width="9" height="10" rx="1.5" fill="#06b6d4" stroke="#082f49" stroke-width="1.5"/><rect x="24" y="13" width="9" height="10" rx="1.5" fill="#06b6d4" stroke="#082f49" stroke-width="1.5"/><circle cx="18" cy="18" r="6.5" fill="#22d3ee" stroke="#08121f" stroke-width="2"/></svg>`
+      `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36"><rect x="3" y="13" width="9" height="10" rx="1.5" fill="#06b6d4" stroke="#041524" stroke-width="1.8"/><rect x="24" y="13" width="9" height="10" rx="1.5" fill="#06b6d4" stroke="#041524" stroke-width="1.8"/><circle cx="18" cy="18" r="6.5" fill="#22d3ee" stroke="#041524" stroke-width="2"/></svg>`
     ),
   PAYLOAD:
     "data:image/svg+xml;utf8," +
     encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26"><circle cx="13" cy="13" r="6" fill="#60a5fa" stroke="#08121f" stroke-width="2"/></svg>`
+      `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="6.5" fill="#38bdf8" stroke="#04101f" stroke-width="2.4"/><circle cx="14" cy="14" r="2.2" fill="#f8fafc"/></svg>`
     ),
   DEBRIS:
     "data:image/svg+xml;utf8," +
     encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><polygon points="14,3 25,14 14,25 3,14" fill="#f97316" stroke="#1c0d02" stroke-width="2"/></svg>`
+      `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><polygon points="14,3 25,14 14,25 3,14" fill="#f59e0b" stroke="#180a02" stroke-width="2.2"/></svg>`
     ),
   "ROCKET BODY":
     "data:image/svg+xml;utf8," +
     encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26"><rect x="6" y="6" width="14" height="14" rx="2" fill="#e879f9" stroke="#1e0624" stroke-width="2"/></svg>`
+      `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26"><rect x="6" y="6" width="14" height="14" rx="2.5" fill="#e879f9" stroke="#180520" stroke-width="2.2"/></svg>`
     ),
 };
 
@@ -70,6 +90,9 @@ function createSampledProperty(
 
 export function GlobeView({
   scenario,
+  workerFrame,
+  selectedObjectId,
+  selectedOrbitRing,
   selectedAlert,
   selectedOption,
   clockOffsetS,
@@ -77,19 +100,43 @@ export function GlobeView({
   qualityPreset,
   showAllCatalog,
   reducedMotion,
-  onSelectSecondary,
+  isCompactLayout,
+  cameraCommand,
+  onCameraHistoryChange,
+  onHoverObject,
+  onSelectObject,
   onWebGLError,
 }: GlobeViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const creditRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const entityMapRef = useRef<Map<string, Cesium.Entity>>(new Map());
+  const selectedRingRef = useRef<Cesium.Entity | null>(null);
   const maneuverEntityRef = useRef<Cesium.Entity | null>(null);
   const encounterEntitiesRef = useRef<Cesium.Entity[]>([]);
-  const onSelectSecondaryRef = useRef(onSelectSecondary);
-  onSelectSecondaryRef.current = onSelectSecondary;
+  const cameraHistoryRef = useRef<SavedCameraPose[]>([]);
+  const lastHoveredIdRef = useRef<string | null>(null);
+
+  const onHoverRef = useRef(onHoverObject);
+  onHoverRef.current = onHoverObject;
+  const onSelectRef = useRef(onSelectObject);
+  onSelectRef.current = onSelectObject;
+  const onHistChangeRef = useRef(onCameraHistoryChange);
+  onHistChangeRef.current = onCameraHistoryChange;
 
   const [viewerReady, setViewerReady] = useState(false);
+
+  const pushCameraPose = (viewer: Cesium.Viewer) => {
+    cameraHistoryRef.current.push({
+      position: viewer.camera.positionWC.clone(),
+      direction: viewer.camera.directionWC.clone(),
+      up: viewer.camera.upWC.clone(),
+    });
+    if (cameraHistoryRef.current.length > 12) {
+      cameraHistoryRef.current.shift();
+    }
+    onHistChangeRef.current(true);
+  };
 
   // Initialize persistent CesiumJS Viewer ONCE
   useEffect(() => {
@@ -116,7 +163,7 @@ export function GlobeView({
         contextOptions: {
           webgl: {
             alpha: false,
-            antialias: qualityPreset !== "fast",
+            antialias: qualityPreset !== "fast" && qualityPreset !== "low-graphics",
             powerPreference: "high-performance",
           },
         },
@@ -126,7 +173,6 @@ export function GlobeView({
       return;
     }
 
-    // Load locally bundled offline Natural Earth II imagery (zero remote map/tile dependencies)
     Cesium.TileMapServiceImageryProvider.fromUrl("/cesium/Assets/Textures/NaturalEarthII", {
       fileExtension: "jpg",
       maximumLevel: 2,
@@ -138,7 +184,7 @@ export function GlobeView({
         }
       })
       .catch(() => {
-        // Fallback solid Earth color if tiles fail
+        // Solid Earth color remains readable offline if tiles absent
       });
 
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString("#0b1d33");
@@ -154,24 +200,53 @@ export function GlobeView({
       viewer.scene.moon.show = false;
     }
     viewer.scene.highDynamicRange = false;
-    viewer.scene.backgroundColor = Cesium.Color.fromCssColorString("#050912");
+    viewer.scene.backgroundColor = Cesium.Color.fromCssColorString("#040812");
 
-    // Click picking on orbit paths and spacecraft markers
+    // Pick markers cleanly on click (or dismiss when tapping empty space)
     const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
     handler.setInputAction((movement: Cesium.ScreenSpaceEventHandler.PositionedEvent) => {
       const picked = viewer.scene.pick(movement.position);
       if (Cesium.defined(picked) && picked.id instanceof Cesium.Entity) {
         const oid = picked.id.id;
         if (typeof oid === "string" && !oid.startsWith("__")) {
-          onSelectSecondaryRef.current(oid);
+          onSelectRef.current(oid);
+          return;
         }
       }
+      onSelectRef.current(null);
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+    // Throttled pointer hover for non-flickering desktop hovercard
+    let hoverRaf = 0;
+    let pendingHover: Cesium.Cartesian2 | null = null;
+    handler.setInputAction((movement: Cesium.ScreenSpaceEventHandler.MotionEvent) => {
+      pendingHover = movement.endPosition.clone();
+      if (hoverRaf) return;
+      hoverRaf = requestAnimationFrame(() => {
+        hoverRaf = 0;
+        const pos = pendingHover;
+        if (!pos || viewer.isDestroyed()) return;
+        const rect = viewer.scene.canvas.getBoundingClientRect();
+        const picked = viewer.scene.pick(pos);
+        let oid: string | null = null;
+        if (Cesium.defined(picked) && picked.id instanceof Cesium.Entity) {
+          const candidate = picked.id.id;
+          if (typeof candidate === "string" && !candidate.startsWith("__")) {
+            oid = candidate;
+          }
+        }
+        if (oid !== lastHoveredIdRef.current || oid !== null) {
+          lastHoveredIdRef.current = oid;
+          onHoverRef.current(oid, rect.left + pos.x, rect.top + pos.y);
+        }
+      });
+    }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
     viewerRef.current = viewer;
     setViewerReady(true);
 
     return () => {
+      if (hoverRaf) cancelAnimationFrame(hoverRaf);
       handler.destroy();
       viewerRef.current = null;
       entityMapRef.current.clear();
@@ -182,36 +257,51 @@ export function GlobeView({
     };
   }, []);
 
-  // Apply quality preset dynamically without rebuilding viewer
+  // Apply quality & low-graphics presets dynamically without rebuilding Cesium Viewer
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
-    if (qualityPreset === "fast") {
+    if (qualityPreset === "low-graphics") {
       viewer.resolutionScale = 0.75;
       viewer.scene.postProcessStages.fxaa.enabled = false;
       viewer.scene.globe.maximumScreenSpaceError = 4;
+      viewer.scene.globe.showGroundAtmosphere = false;
+      if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = false;
+    } else if (qualityPreset === "fast") {
+      viewer.resolutionScale = 0.78;
+      viewer.scene.postProcessStages.fxaa.enabled = false;
+      viewer.scene.globe.maximumScreenSpaceError = 3.5;
+      viewer.scene.globe.showGroundAtmosphere = true;
+      if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = true;
     } else if (qualityPreset === "balanced") {
       viewer.resolutionScale = 1.0;
       viewer.scene.postProcessStages.fxaa.enabled = true;
       viewer.scene.globe.maximumScreenSpaceError = 2;
+      viewer.scene.globe.showGroundAtmosphere = true;
+      if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = true;
     } else {
       viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 2);
       viewer.scene.postProcessStages.fxaa.enabled = true;
       viewer.scene.globe.maximumScreenSpaceError = 1.5;
+      viewer.scene.globe.showGroundAtmosphere = true;
+      if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = true;
     }
     viewer.scene.requestRender();
   }, [qualityPreset, viewerReady]);
 
-  const topAlertIds = useMemo(() => {
-    const s = new Set<string>([scenario.primary_object_id]);
-    if (selectedAlert) s.add(selectedAlert.secondary_id);
-    for (const a of scenario.alerts.slice(0, 4)) {
-      s.add(a.secondary_id);
+  const highlightedPairIds = useMemo(() => {
+    const s = new Set<string>();
+    if (selectedAlert) {
+      s.add(selectedAlert.primary_id);
+      s.add(selectedAlert.secondary_id);
+    } else {
+      s.add(scenario.primary_object_id);
     }
+    if (selectedObjectId) s.add(selectedObjectId);
     return s;
-  }, [scenario, selectedAlert]);
+  }, [scenario.primary_object_id, selectedAlert, selectedObjectId]);
 
-  // Rebuild/reuse scene entities when scenario or visibility filter changes
+  // Render ALL valid catalog objects as lightweight pickable markers; orbit trails only for selected / encounter pair
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
@@ -219,37 +309,49 @@ export function GlobeView({
     viewer.trackedEntity = undefined;
     viewer.entities.removeAll();
     entityMapRef.current.clear();
+    selectedRingRef.current = null;
     maneuverEntityRef.current = null;
     encounterEntitiesRef.current = [];
 
     for (const obj of scenario.objects) {
       const pts = scenario.trajectories[obj.object_id];
-      if (!pts || pts.length === 0) continue;
+      const livePt = workerFrame?.states[obj.object_id];
+      if ((!pts || pts.length === 0) && !livePt) continue;
 
-      const isPrimary = obj.object_id === scenario.primary_object_id;
-      const isTarget = selectedAlert?.secondary_id === obj.object_id;
-      const isHighlighted = topAlertIds.has(obj.object_id);
-      if (!showAllCatalog && !isHighlighted && scenario.objects.length > 12) {
-        // Keep markers lightweight for large catalog; extra non-alert objects toggle via showAllCatalog
-        continue;
-      }
+      const isPrimary = obj.object_id === (selectedAlert?.primary_id ?? scenario.primary_object_id);
+      const isSecondary = selectedAlert?.secondary_id === obj.object_id;
+      const isSelected = selectedObjectId === obj.object_id;
+      const isFocused = isPrimary || isSecondary || isSelected;
 
-      const prop = createSampledProperty(scenario.window_start_utc, pts);
-      // Downsampled static ECEF orbit path (slice first ~105 min = ~1.1 orbit for crisp readable ring)
-      const orbitSlice = pts.slice(0, Math.min(pts.length, 95));
+      const prop =
+        pts && pts.length > 0
+          ? createSampledProperty(scenario.window_start_utc, pts)
+          : new Cesium.ConstantPositionProperty(
+              new Cesium.Cartesian3(
+                (livePt?.ecefKm[0] ?? 6900) * 1000,
+                (livePt?.ecefKm[1] ?? 0) * 1000,
+                (livePt?.ecefKm[2] ?? 0) * 1000
+              ),
+              Cesium.ReferenceFrame.FIXED
+            );
+
+      const lineColor = isSelected
+        ? Cesium.Color.fromCssColorString("#38bdf8").withAlpha(0.95)
+        : isPrimary
+          ? Cesium.Color.fromCssColorString("#22d3ee").withAlpha(0.90)
+          : isSecondary
+            ? Cesium.Color.fromCssColorString("#f59e0b").withAlpha(0.92)
+            : obj.object_type === "DEBRIS"
+              ? Cesium.Color.fromCssColorString("#fb923c").withAlpha(0.25)
+              : Cesium.Color.fromCssColorString("#60a5fa").withAlpha(0.22);
+
+      const showPairTrail =
+        (isPrimary || isSecondary) && (viewMode === "encounter" || showAllCatalog || scenario.is_fictional);
+      const showTrail = showPairTrail || showAllCatalog;
+      const orbitSlice = pts ? pts.slice(0, Math.min(pts.length, 95)) : [];
       const orbitCartesians = orbitSlice.map(
         (pt) => new Cesium.Cartesian3(pt.ecef_km[0] * 1000, pt.ecef_km[1] * 1000, pt.ecef_km[2] * 1000)
       );
-
-      const lineColor = isPrimary
-        ? Cesium.Color.fromCssColorString("#22d3ee").withAlpha(0.92)
-        : isTarget
-          ? Cesium.Color.fromCssColorString("#f97316").withAlpha(0.92)
-          : obj.object_type === "DEBRIS"
-            ? Cesium.Color.fromCssColorString("#fb923c").withAlpha(0.32)
-            : Cesium.Color.fromCssColorString("#60a5fa").withAlpha(0.28);
-
-      const showOrbitLine = isPrimary || isTarget || showAllCatalog || scenario.objects.length <= 10;
 
       const entity = viewer.entities.add({
         id: obj.object_id,
@@ -257,43 +359,69 @@ export function GlobeView({
         position: prop,
         billboard: {
           image: MARKER_DATA_URIS[obj.object_type] ?? MARKER_DATA_URIS.PAYLOAD,
-          scale: isPrimary ? 1.05 : isTarget ? 1.0 : 0.72,
+          scale: isSelected ? 1.15 : isPrimary || isSecondary ? 0.98 : 0.68,
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
         },
-        label:
-          isPrimary || isTarget || (showAllCatalog && isHighlighted)
-            ? {
-                text: obj.name,
-                font: "600 12px Inter, system-ui, sans-serif",
-                style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-                fillColor: isPrimary
-                  ? Cesium.Color.fromCssColorString("#a5f3fc")
-                  : Cesium.Color.fromCssColorString("#fed7aa"),
-                outlineColor: Cesium.Color.fromCssColorString("#09101d"),
-                outlineWidth: 3,
-                pixelOffset: new Cesium.Cartesian2(0, -22),
-                showBackground: true,
-                backgroundColor: Cesium.Color.fromCssColorString("#09101d").withAlpha(0.75),
-                backgroundPadding: new Cesium.Cartesian2(6, 3),
-                disableDepthTestDistance: Number.POSITIVE_INFINITY,
-              }
-            : undefined,
-        polyline: showOrbitLine
+        label: isFocused
           ? {
-              positions: orbitCartesians,
-              width: isPrimary || isTarget ? 2.4 : 1.1,
-              material: lineColor,
+              text: obj.norad_id ? `${obj.name} (${obj.norad_id})` : obj.name,
+              font: "600 12px Inter, system-ui, sans-serif",
+              style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+              fillColor: isSelected || isPrimary
+                ? Cesium.Color.fromCssColorString("#e0f2fe")
+                : Cesium.Color.fromCssColorString("#fde68a"),
+              outlineColor: Cesium.Color.fromCssColorString("#040812"),
+              outlineWidth: 3,
+              pixelOffset: new Cesium.Cartesian2(0, -22),
+              showBackground: true,
+              backgroundColor: Cesium.Color.fromCssColorString("#09101d").withAlpha(0.84),
+              backgroundPadding: new Cesium.Cartesian2(6, 3),
+              disableDepthTestDistance: Number.POSITIVE_INFINITY,
             }
           : undefined,
+        polyline:
+          showTrail && orbitCartesians.length >= 2
+            ? {
+                positions: orbitCartesians,
+                width: isSelected || isPrimary || isSecondary ? 2.4 : 1.0,
+                material: lineColor,
+              }
+            : undefined,
       });
 
       entityMapRef.current.set(obj.object_id, entity);
     }
 
     viewer.scene.requestRender();
-  }, [scenario, showAllCatalog, topAlertIds, viewerReady]);
+  }, [scenario, showAllCatalog, highlightedPairIds, viewMode, viewerReady]);
 
-  // Update highlighted target styling + before/after simulated maneuver track
+  // Draw detailed Web-Worker-computed orbit ring for currently searched/selected satellite
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed()) return;
+
+    if (selectedRingRef.current) {
+      viewer.entities.remove(selectedRingRef.current);
+      selectedRingRef.current = null;
+    }
+
+    if (selectedObjectId && selectedOrbitRing.length >= 2) {
+      const carts = selectedOrbitRing.map(
+        (pt) => new Cesium.Cartesian3(pt[0] * 1000, pt[1] * 1000, pt[2] * 1000)
+      );
+      selectedRingRef.current = viewer.entities.add({
+        id: "__selected_orbit_ring__",
+        polyline: {
+          positions: carts,
+          width: 2.6,
+          material: Cesium.Color.fromCssColorString("#38bdf8").withAlpha(0.95),
+        },
+      });
+    }
+    viewer.scene.requestRender();
+  }, [selectedObjectId, selectedOrbitRing, viewerReady]);
+
+  // Highlight selected avoidance maneuver before/after track (only when scenario supports avoidance)
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
@@ -317,7 +445,7 @@ export function GlobeView({
       );
       const isRejected = selectedOption.status === "REJECTED";
       const color = isRejected
-        ? Cesium.Color.fromCssColorString("#f43f5e")
+        ? Cesium.Color.fromCssColorString("#fb7185")
         : Cesium.Color.fromCssColorString("#10b981");
 
       maneuverEntityRef.current = viewer.entities.add({
@@ -351,9 +479,9 @@ export function GlobeView({
     }
 
     viewer.scene.requestRender();
-  }, [scenario, selectedOption, viewerReady]);
+  }, [scenario.window_start_utc, selectedOption, viewerReady]);
 
-  // Encounter overlays (separation line, relative motion vector, RTN uncertainty ellipsoid) + clock sync
+  // Encounter overlays + synchronized UTC clock update
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
@@ -365,14 +493,13 @@ export function GlobeView({
       new Cesium.JulianDate()
     );
 
-    // Clear previous encounter overlay entities cleanly
     for (const ent of encounterEntitiesRef.current) {
       viewer.entities.remove(ent);
     }
     encounterEntitiesRef.current = [];
 
     if (selectedAlert) {
-      const primPts = scenario.trajectories[scenario.primary_object_id];
+      const primPts = scenario.trajectories[selectedAlert.primary_id];
       const secPts = scenario.trajectories[selectedAlert.secondary_id];
       if (primPts && secPts) {
         const pKm = interpolateVec3(primPts, clockOffsetS, "ecef_km");
@@ -385,7 +512,7 @@ export function GlobeView({
           id: "__sep_line__",
           polyline: {
             positions: [pCart, sCart],
-            width: viewMode === "encounter" ? 2.5 : 1.5,
+            width: viewMode === "encounter" ? 2.5 : 1.4,
             material: new Cesium.PolylineDashMaterialProperty({
               color: Cesium.Color.fromCssColorString("#fbbf24"),
               dashLength: 10,
@@ -410,44 +537,12 @@ export function GlobeView({
               outlineColor: Cesium.Color.fromCssColorString("#09101d"),
               outlineWidth: 3,
               showBackground: true,
-              backgroundColor: Cesium.Color.fromCssColorString("#09101d").withAlpha(0.8),
+              backgroundColor: Cesium.Color.fromCssColorString("#09101d").withAlpha(0.84),
               disableDepthTestDistance: Number.POSITIVE_INFINITY,
             },
           });
           encounterEntitiesRef.current.push(sepLabel);
 
-          // Relative motion vector arrow at secondary object
-          const tNext = Math.min(scenario.duration_s, clockOffsetS + 5);
-          const pNext = interpolateVec3(primPts, tNext, "ecef_km");
-          const sNext = interpolateVec3(secPts, tNext, "ecef_km");
-          const dtScale = Math.max(1, tNext - clockOffsetS);
-          const vRelKmS = [
-            (sNext[0] - sKm[0] - (pNext[0] - pKm[0])) / dtScale,
-            (sNext[1] - sKm[1] - (pNext[1] - pKm[1])) / dtScale,
-            (sNext[2] - sKm[2] - (pNext[2] - pKm[2])) / dtScale,
-          ];
-          const vRelMag = Math.hypot(vRelKmS[0], vRelKmS[1], vRelKmS[2]);
-          if (vRelMag > 1e-4) {
-            const vecLenM = Math.min(4000, Math.max(800, distKm * 600));
-            const tip = new Cesium.Cartesian3(
-              sCart.x + (vRelKmS[0] / vRelMag) * vecLenM,
-              sCart.y + (vRelKmS[1] / vRelMag) * vecLenM,
-              sCart.z + (vRelKmS[2] / vRelMag) * vecLenM
-            );
-            const relArrow = viewer.entities.add({
-              id: "__rel_vel_arrow__",
-              polyline: {
-                positions: [sCart, tip],
-                width: 4,
-                material: new Cesium.PolylineArrowMaterialProperty(
-                  Cesium.Color.fromCssColorString("#fb7185")
-                ),
-              },
-            });
-            encounterEntitiesRef.current.push(relArrow);
-          }
-
-          // 3-sigma RTN uncertainty ellipsoid when covariance exists
           const sigRtn = selectedAlert.uncertainty?.sigma_rtn_km;
           if (sigRtn) {
             const radiiM = new Cesium.Cartesian3(
@@ -455,7 +550,6 @@ export function GlobeView({
               Math.max(80, sigRtn[1] * 3 * 1000),
               Math.max(80, sigRtn[2] * 3 * 1000)
             );
-            // Orient roughly along local ENU / radial-tangential frame at secondary position
             const orientation = Cesium.Transforms.headingPitchRollQuaternion(
               sCart,
               new Cesium.HeadingPitchRoll(0, 0, 0)
@@ -466,9 +560,9 @@ export function GlobeView({
               orientation,
               ellipsoid: {
                 radii: radiiM,
-                material: Cesium.Color.fromCssColorString("#f97316").withAlpha(0.18),
+                material: Cesium.Color.fromCssColorString("#f59e0b").withAlpha(0.18),
                 outline: true,
-                outlineColor: Cesium.Color.fromCssColorString("#fdba74").withAlpha(0.75),
+                outlineColor: Cesium.Color.fromCssColorString("#fcd34d").withAlpha(0.75),
                 slicePartitions: 16,
                 stackPartitions: 16,
               },
@@ -480,62 +574,111 @@ export function GlobeView({
     }
 
     viewer.scene.requestRender();
-  }, [clockOffsetS, scenario, selectedAlert, viewMode, viewerReady]);
+  }, [clockOffsetS, scenario.window_start_utc, scenario.trajectories, selectedAlert, viewMode, viewerReady]);
 
-  // Camera choreography: Globe View vs Encounter View
+  // Execute explicit camera commands: Whole Earth, Fly to Satellite, Encounter Close-Up, Previous View
   useEffect(() => {
     const viewer = viewerRef.current;
-    if (!viewer || viewer.isDestroyed()) return;
+    if (!viewer || viewer.isDestroyed() || !cameraCommand) return;
 
-    const duration = reducedMotion ? 0 : 0.85;
-    if (viewMode === "encounter") {
-      const primEntity = entityMapRef.current.get(scenario.primary_object_id);
-      if (primEntity) {
-        viewer.trackedEntity = primEntity;
-        const rangeM = selectedAlert
-          ? Math.max(4000, Math.min(45000, selectedAlert.min_separation_km * 4500 + 3500))
-          : 12000;
-        const pos = primEntity.position?.getValue(viewer.clock.currentTime);
-        if (pos) {
-          viewer.camera.lookAt(pos, new Cesium.HeadingPitchRange(0.75, -0.45, rangeM));
-          viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
-          viewer.trackedEntity = primEntity;
-        }
+    const duration = reducedMotion ? 0 : 0.75;
+
+    if (cameraCommand.type === "previous") {
+      const prev = cameraHistoryRef.current.pop();
+      onHistChangeRef.current(cameraHistoryRef.current.length > 0);
+      if (prev) {
+        viewer.trackedEntity = undefined;
+        viewer.camera.flyTo({
+          destination: prev.position,
+          orientation: { direction: prev.direction, up: prev.up },
+          duration: reducedMotion ? 0 : 0.65,
+        });
       }
-    } else {
+      return;
+    }
+
+    if (cameraCommand.type === "whole-earth") {
       viewer.trackedEntity = undefined;
-      const primPts = scenario.trajectories[scenario.primary_object_id];
-      const pt = primPts ? interpolateVec3(primPts, clockOffsetS, "ecef_km") : [6900, 0, 0];
-      const mag = Math.hypot(pt[0], pt[1], pt[2]) || 6900;
-      const dest = new Cesium.Cartesian3(
-        (pt[0] / mag) * 21_500_000,
-        (pt[1] / mag) * 21_500_000,
-        (pt[2] / mag) * 21_500_000
-      );
+      const dest = new Cesium.Cartesian3(13_500_000, -16_500_000, 9_500_000);
       viewer.camera.flyTo({
         destination: dest,
         orientation: {
-          direction: Cesium.Cartesian3.negate(Cesium.Cartesian3.normalize(dest, new Cesium.Cartesian3()), new Cesium.Cartesian3()),
+          direction: Cesium.Cartesian3.negate(
+            Cesium.Cartesian3.normalize(dest, new Cesium.Cartesian3()),
+            new Cesium.Cartesian3()
+          ),
           up: Cesium.Cartesian3.UNIT_Z,
         },
         duration,
       });
+      return;
     }
-    viewer.scene.requestRender();
-  }, [viewMode, scenario.scenario_id, selectedAlert?.alert_id, reducedMotion, viewerReady]);
+
+    if (cameraCommand.type === "fly-satellite" && cameraCommand.objectId) {
+      pushCameraPose(viewer);
+      viewer.trackedEntity = undefined;
+      const oid = cameraCommand.objectId;
+      const livePt = workerFrame?.states[oid]?.ecefKm;
+      const pts = scenario.trajectories[oid];
+      const pt = livePt ?? (pts ? interpolateVec3(pts, clockOffsetS, "ecef_km") : [6900, 0, 0]);
+      const mag = Math.hypot(pt[0], pt[1], pt[2]) || 6900;
+      const target = new Cesium.Cartesian3(pt[0] * 1000, pt[1] * 1000, pt[2] * 1000);
+      // Offset south/down slightly on mobile portrait so selected satellite stays visible above bottom sheet
+      const zShift = isCompactLayout ? -650_000 : 0;
+      const dest = new Cesium.Cartesian3(
+        (pt[0] / mag) * (mag * 1000 + 4_800_000),
+        (pt[1] / mag) * (mag * 1000 + 4_800_000),
+        (pt[2] / mag) * (mag * 1000 + 4_800_000) + zShift
+      );
+      const dir = Cesium.Cartesian3.normalize(
+        Cesium.Cartesian3.subtract(target, dest, new Cesium.Cartesian3()),
+        new Cesium.Cartesian3()
+      );
+      viewer.camera.flyTo({
+        destination: dest,
+        orientation: { direction: dir, up: Cesium.Cartesian3.UNIT_Z },
+        duration,
+      });
+      return;
+    }
+
+    if (cameraCommand.type === "encounter") {
+      pushCameraPose(viewer);
+      const primId = selectedAlert?.primary_id ?? scenario.primary_object_id;
+      const primEntity = entityMapRef.current.get(primId);
+      if (primEntity) {
+        const rangeM = selectedAlert
+          ? Math.max(4500, Math.min(85000, selectedAlert.min_separation_km * 4500 + 4000))
+          : 14000;
+        const pos = primEntity.position?.getValue(viewer.clock.currentTime);
+        if (pos) {
+          viewer.camera.lookAt(
+            pos,
+            new Cesium.HeadingPitchRange(0.75, isCompactLayout ? -0.65 : -0.45, rangeM)
+          );
+          viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+          viewer.trackedEntity = primEntity;
+        }
+      }
+    }
+  }, [cameraCommand, viewerReady]);
 
   return (
     <div className="viewport-canvas-wrap" aria-label="3D Orbital Simulation Globe">
       <div ref={containerRef} className="cesium-host" />
       <div ref={creditRef} className="visually-hidden" aria-hidden="true" />
       <div className="viewport-hud-top">
-        <span className="hud-pill">
-          {viewMode === "globe" ? "Globe Context · Earth-Fixed (ITRF)" : "Encounter Close-Up · 1x Uncertainty Scale"}
+        <span className="hud-pill glass-chip">
+          {viewMode === "globe"
+            ? "Whole Earth · Earth-Fixed (ITRF)"
+            : "Encounter Close-Up · Same UTC Clock"}
         </span>
-        <span className="hud-pill hud-muted">Markers enlarged for orbital legibility (not to scale)</span>
+        <span className="hud-pill glass-chip hud-muted">
+          Markers enlarged for orbital legibility (not to scale)
+        </span>
       </div>
       {viewMode === "encounter" && selectedAlert?.uncertainty?.sigma_rtn_km && (
-        <div className="viewport-hud-legend" role="note">
+        <div className="viewport-hud-legend glass-chip" role="note">
           <strong>3σ RTN Uncertainty Legend (1x actual km):</strong>{" "}
           R ±{(selectedAlert.uncertainty.sigma_rtn_km[0] * 3).toFixed(2)} km ·{" "}
           T ±{(selectedAlert.uncertainty.sigma_rtn_km[1] * 3).toFixed(2)} km ·{" "}

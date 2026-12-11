@@ -1,4 +1,11 @@
-import { interpolateSeparationKm } from "../engine/math";
+import {
+  formatDataAge,
+  formatDurationUnsigned,
+  formatLocalTimeWithTz,
+  formatUtcTime,
+  interpolateSeparationKm,
+} from "../engine/math";
+import { CostEstimator } from "./CostEstimator";
 import type {
   AvoidanceAnalysis,
   CatalogObject,
@@ -16,9 +23,11 @@ interface EventDetailsPanelProps {
   activeVariant: TrackingVariant;
   selectedOptionId: string | null;
   clockOffsetS: number;
+  windowStartUtc: string;
   onSelectOption: (optionId: string) => void;
   onSelectVariant: (variant: TrackingVariant) => void;
   onFlyToEncounter: () => void;
+  onTrySimulatedEncounter?: () => void;
 }
 
 export function EventDetailsPanel({
@@ -29,29 +38,72 @@ export function EventDetailsPanel({
   activeVariant,
   selectedOptionId,
   clockOffsetS,
+  windowStartUtc,
   onSelectOption,
   onSelectVariant,
   onFlyToEncounter,
+  onTrySimulatedEncounter,
 }: EventDetailsPanelProps) {
   if (!alert) {
     return (
-      <aside className="panel panel-right" aria-label="Event Details">
-        <div className="empty-state">Select a screened encounter to inspect telemetry, risk drivers, and avoidance comparisons.</div>
+      <aside className="glass-panel panel panel-right" aria-label="Event Details">
+        <section className="detail-section">
+          <h2>Investigate an Encounter</h2>
+          <p className="empty-state">
+            Select a close approach from Alerts, or expand the public display filter to inspect multi-pass predictions.
+          </p>
+          {onTrySimulatedEncounter && (
+            <button type="button" className="btn-primary" onClick={onTrySimulatedEncounter}>
+              Try a simulated encounter
+            </button>
+          )}
+        </section>
+        <CostEstimator reportedDamage={null} />
       </aside>
     );
   }
 
   const liveSep = interpolateSeparationKm(alert.separation_series, clockOffsetS);
+  const deltaToTca = clockOffsetS - alert.tca_offset_s;
+  const roundedDelta = Math.round(deltaToTca);
+
+  let countdownLabel = "Countdown to closest approach";
+  let countdownValue = formatDurationUnsigned(Math.abs(deltaToTca));
+  if (roundedDelta === 0) {
+    countdownLabel = "Closest approach status";
+    countdownValue = "00:00:00 (At closest approach)";
+  } else if (roundedDelta > 0) {
+    countdownLabel = "Time since closest approach";
+    countdownValue = `+${formatDurationUnsigned(deltaToTca)}`;
+  } else {
+    countdownValue = `-${formatDurationUnsigned(Math.abs(deltaToTca))}`;
+  }
+
+  const kindBadge =
+    alert.alert_kind === "PUBLISHED_CONJUNCTION"
+      ? { cls: "badge-uncertain", text: "Public Prediction · SGP4 (Pc unavailable)" }
+      : alert.alert_kind === "SAFE_CROSSING"
+        ? { cls: "badge-safe", text: "Fictional Safe Crossing · Phased Orbits" }
+        : { cls: "badge-critical", text: "Fictional Simulation · Synthetic Scenario" };
 
   return (
-    <aside className="panel panel-right" aria-label="Event Details and Avoidance Analysis">
+    <aside className="glass-panel panel panel-right" aria-label="Event Details and Avoidance Analysis">
       <section className="detail-section">
+        <div className="kind-banner-row">
+          <span className={`tier-badge ${kindBadge.cls}`}>{kindBadge.text}</span>
+        </div>
+
         <div className="detail-header-row">
           <div>
-            <h2>{alert.secondary_name}</h2>
+            <h2>
+              {alert.primary_name || alert.primary_id} vs {alert.secondary_name}
+            </h2>
             <p className="panel-sub">
-              {alert.secondary_type} · {secondaryObject?.propagation_model ?? "SGP4"} · {alert.source}
+              {alert.primary_norad_id ? `NORAD ${alert.primary_norad_id}` : alert.primary_id} vs{" "}
+              {alert.secondary_norad_id ? `NORAD ${alert.secondary_norad_id}` : alert.secondary_id} ·{" "}
+              {secondaryObject?.propagation_model ?? "SGP4"}
             </p>
+            <p className="panel-sub">Source: {alert.source}</p>
           </div>
           <button type="button" className="btn-secondary btn-sm" onClick={onFlyToEncounter}>
             Encounter View
@@ -59,33 +111,48 @@ export function EventDetailsPanel({
         </div>
 
         <dl className="metric-grid">
+          <div className="metric-cell metric-span-2">
+            <dt title="Time of closest approach (TCA)">
+              {countdownLabel} (UTC / Local)
+            </dt>
+            <dd>
+              <span className="mono-strong">{countdownValue}</span>
+              <span className="sub-utc-line">
+                Predicted closest approach: {alert.tca_utc} · {formatLocalTimeWithTz(alert.tca_utc)}
+              </span>
+            </dd>
+          </div>
           <div className="metric-cell">
             <dt>Current Separation</dt>
             <dd>{liveSep !== null ? `${liveSep.toFixed(3)} km` : "—"}</dd>
           </div>
           <div className="metric-cell">
-            <dt>Min Separation (TCA)</dt>
+            <dt>Predicted Miss Distance</dt>
             <dd>{alert.min_separation_km.toFixed(4)} km</dd>
           </div>
           <div className="metric-cell">
-            <dt>Relative Speed</dt>
+            <dt>Relative Speed (Pairwise)</dt>
             <dd>{alert.relative_speed_km_s.toFixed(3)} km/s</dd>
           </div>
           <div className="metric-cell">
-            <dt>Time to TCA</dt>
-            <dd>{alert.time_to_tca_hours.toFixed(2)} h ({alert.tca_utc.slice(11, 19)}Z)</dd>
-          </div>
-          <div className="metric-cell">
-            <dt>Collision Probability</dt>
+            <dt>Collision Probability / Uncertainty</dt>
             <dd className={alert.pc_status === "UNAVAILABLE" ? "pc-unavail" : "pc-sim"}>
               {alert.pc_label}
             </dd>
           </div>
-          <div className="metric-cell">
-            <dt>State Epoch &amp; Freshness</dt>
-            <dd>{alert.data_freshness_label}</dd>
+          <div className="metric-cell metric-span-2">
+            <dt>Orbital-Data Age &amp; Freshness</dt>
+            <dd>
+              Epoch {alert.epoch_utc} ({formatDataAge(alert.epoch_utc)} · {alert.data_freshness_label})
+            </dd>
           </div>
         </dl>
+
+        {alert.passed_filter_reason && (
+          <div className="callout callout-info" role="note">
+            <strong>Why flagged by display filter:</strong> {alert.passed_filter_reason}
+          </div>
+        )}
 
         {alert.crossing_geometry_note && (
           <div className="callout callout-safe" role="note">
@@ -95,7 +162,7 @@ export function EventDetailsPanel({
       </section>
 
       <section className="detail-section">
-        <h3>Adaptive Rank &amp; Risk Drivers</h3>
+        <h3>Adaptive Rank &amp; Risk Evidence</h3>
         <p className="rank-compare-note">
           DebrisWatch Rank <strong>#{alert.adaptive_rank}</strong> vs Distance-Only Baseline{" "}
           <strong>#{alert.distance_baseline_rank}</strong> · Confidence: <strong>{alert.data_confidence}</strong>
@@ -109,7 +176,7 @@ export function EventDetailsPanel({
 
       {variantComparison.length > 0 && (
         <section className="detail-section">
-          <h3>Tracking Robustness Matrix</h3>
+          <h3>Tracking Robustness Comparison</h3>
           <div
             className="table-wrapper"
             tabIndex={0}
@@ -118,7 +185,7 @@ export function EventDetailsPanel({
           >
             <table className="data-table">
               <caption id="robustness-table-caption">
-                Recomputed primary encounter metrics across tracking quality variants (click row to replay)
+                Recomputed metrics for {alert.secondary_name} across tracking variants
               </caption>
               <thead>
                 <tr>
@@ -126,7 +193,7 @@ export function EventDetailsPanel({
                   <th scope="col">Sep (km)</th>
                   <th scope="col">Pc / Status</th>
                   <th scope="col">Rank</th>
-                  <th scope="col">Recommended Burn</th>
+                  <th scope="col">Recommended</th>
                 </tr>
               </thead>
               <tbody>
@@ -171,7 +238,7 @@ export function EventDetailsPanel({
         <h3>Simulated Avoidance Comparison</h3>
         {!avoidance.supported ? (
           <div className="callout callout-info">
-            <strong>Simulated avoidance disabled:</strong> {avoidance.unavailable_reason}
+            <strong>No simulated manoeuvre active:</strong> {avoidance.unavailable_reason}
           </div>
         ) : (
           <>
@@ -200,6 +267,22 @@ export function EventDetailsPanel({
                       ? "badge-elevated"
                       : "badge-critical";
 
+                const [dvR, dvT, dvN] = opt.delta_v_rtn_m_s;
+                const burnClockDelta =
+                  opt.burn_offset_s !== null && opt.burn_offset_s !== undefined
+                    ? clockOffsetS - opt.burn_offset_s
+                    : null;
+                const burnTimingLabel =
+                  burnClockDelta === null
+                    ? "No thruster burn"
+                    : burnClockDelta < 0
+                      ? `Time until burn: ${formatDurationUnsigned(Math.abs(burnClockDelta))}`
+                      : `Elapsed since burn: +${formatDurationUnsigned(burnClockDelta)}`;
+                const sepDelta =
+                  opt.separation_delta_km !== undefined
+                    ? opt.separation_delta_km
+                    : opt.post_min_separation_km - alert.min_separation_km;
+
                 return (
                   <button
                     type="button"
@@ -213,14 +296,44 @@ export function EventDetailsPanel({
                       <span className={`tier-badge ${statusCls}`}>{statusLabel}</span>
                     </div>
                     <p className="maneuver-desc">{opt.description}</p>
+                    {opt.delta_v_explanation && (
+                      <p className="maneuver-physics">{opt.delta_v_explanation}</p>
+                    )}
+
+                    {opt.burn_utc && (
+                      <div className="maneuver-timing-box">
+                        <span>
+                          Burn UTC: <strong>{opt.burn_utc}</strong> ({formatLocalTimeWithTz(opt.burn_utc)})
+                        </span>
+                        <span>
+                          {burnTimingLabel}
+                          {opt.lead_time_before_tca_s != null &&
+                            ` · Lead time before original closest approach: ${formatDurationUnsigned(
+                              opt.lead_time_before_tca_s
+                            )}`}
+                        </span>
+                      </div>
+                    )}
+
                     <div className="maneuver-metrics">
-                      <span>Sep: <strong>{opt.post_min_separation_km.toFixed(3)} km</strong></span>
+                      <span>
+                        Resulting sep: <strong>{opt.post_min_separation_km.toFixed(3)} km</strong> (
+                        {sepDelta >= 0 ? `+${sepDelta.toFixed(3)}` : sepDelta.toFixed(3)} km)
+                      </span>
                       <span>{opt.post_pc_label}</span>
                       <span>
-                        Δv (fuel proxy): <strong>{opt.delta_v_magnitude_m_s.toFixed(2)} m/s</strong> ({opt.fuel_proxy_pct}%)
+                        Total Δv: <strong>{opt.delta_v_magnitude_m_s.toFixed(2)} m/s</strong> ({opt.fuel_proxy_pct}% fuel budget)
                       </span>
                       <span>
-                        Clearance: <strong>{opt.sigma_clearance_ratio !== null ? `${opt.sigma_clearance_ratio.toFixed(1)}σ` : "N/A"}</strong>
+                        RTN Δv: R {dvR >= 0 ? `+${dvR.toFixed(2)}` : dvR.toFixed(2)} · T{" "}
+                        {dvT >= 0 ? `+${dvT.toFixed(2)}` : dvT.toFixed(2)} · N{" "}
+                        {dvN >= 0 ? `+${dvN.toFixed(2)}` : dvN.toFixed(2)} m/s
+                      </span>
+                      <span>
+                        Clearance:{" "}
+                        <strong>
+                          {opt.sigma_clearance_ratio !== null ? `${opt.sigma_clearance_ratio.toFixed(1)}σ` : "N/A"}
+                        </strong>
                       </span>
                     </div>
                     <div className="maneuver-impact">Mission: {opt.mission_impact}</div>
@@ -237,7 +350,15 @@ export function EventDetailsPanel({
             </div>
           </>
         )}
+        <p className="clock-caption">
+          Simulated UTC clock: {formatUtcTime(windowStartUtc, clockOffsetS)}
+        </p>
       </section>
+
+      <CostEstimator
+        reportedDamage={alert.reported_damage}
+        reportedDamageSource={alert.reported_damage_source}
+      />
     </aside>
   );
 }

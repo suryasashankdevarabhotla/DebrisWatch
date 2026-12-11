@@ -15,6 +15,7 @@ DebrisWatch is built exclusively for **civilian orbital safety education and col
 | :--- | :--- | :--- | :--- |
 | **React** & **React DOM** | `19.3.1` | MIT | Declarative UI shell, accessibility semantics, state orchestration |
 | **TypeScript** | `5.9.3` | Apache-2.0 | End-to-end typed API and offline bundle contracts |
+| **satellite.js** | `7.2.0` | MIT | Off-thread SGP4 orbital propagation in the browser Web Worker (`src/workers/orbitWorker.ts`) |
 | **Vite** & **vite-plugin-static-copy** | `6.4.1` / `2.3.2` | MIT | Production build, code splitting, and local Cesium asset packaging |
 | **CesiumJS** | `1.148.1` | Apache-2.0 | 3D Earth-scale globe, solar lighting, orbit trails, and Encounter close-up view |
 | **Vitest** & **playwright-core** | `3.2.7` / `1.65.2` | MIT / Apache-2.0 | Unit tests and automated Chrome E2E / offline / FPS verification |

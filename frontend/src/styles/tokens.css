@@ -1,12 +1,15 @@
 :root {
   color-scheme: dark;
-  --bg-canvas: #070d18;
-  --bg-surface: #0e1729;
-  --bg-elevated: #152238;
-  --bg-interactive: #1c2c47;
-  --border-subtle: #263854;
-  --border-strong: #3d5880;
-  --text-primary: #f1f5f9;
+  --bg-canvas: #040812;
+  --bg-surface: rgba(10, 18, 34, 0.84);
+  --bg-glass: rgba(11, 20, 38, 0.80);
+  --bg-glass-strong: rgba(9, 16, 30, 0.90);
+  --bg-elevated: rgba(20, 34, 58, 0.86);
+  --bg-interactive: rgba(30, 49, 82, 0.92);
+  --border-glass: rgba(148, 163, 184, 0.22);
+  --border-subtle: #273a58;
+  --border-strong: #456594;
+  --text-primary: #f8fafc;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
   --accent-cyan: #22d3ee;
@@ -17,7 +20,8 @@
   --focus-ring: #38bdf8;
   --target-size: 28px;
   --radius-sm: 6px;
-  --radius-md: 10px;
+  --radius-md: 12px;
+  --glass-blur: blur(12px) saturate(140%);
   --scrollbar-thumb: #3b5274;
   --scrollbar-track: #0b1322;
   accent-color: var(--accent-cyan);

@@ -9,7 +9,7 @@ from typing import Protocol
 import numpy as np
 from scipy.integrate import solve_ivp
 
-from .frames import j2000_to_itrf, rtn_basis, teme_to_itrf, teme_to_j2000
+from .frames import j2000_to_itrf, rtn_basis, teme_to_itrf, teme_to_j2000, teme_to_j2000_matrix
 from .tle import ParsedTLE, sgp4_state_teme
 
 MU_EARTH_KM3_S2 = 398600.4418
@@ -137,12 +137,11 @@ class SGP4Propagator:
             idx = int(bad[0])
             dt_bad = window_start_utc + timedelta(seconds=float(offsets_s[idx]))
             raise SGP4PropagationError(int(errs[idx]), self.parsed_tle.name, dt_bad.isoformat())
-        # Transform using window-center J2000 precession/nutation (varies <1e-6 rad over 6h) + exact rotation
-        r_out = np.empty_like(r_teme)
-        v_out = np.empty_like(v_teme)
-        for i, off in enumerate(offsets_s):
-            dt = window_start_utc + timedelta(seconds=float(off))
-            r_out[i], v_out[i] = teme_to_j2000(r_teme[i], v_teme[i], dt)
+        # Batch-rotate TEME -> J2000 using midpoint precession/nutation matrix (varies < 2e-7 rad over 24h)
+        mid_off = float(offsets_s[len(offsets_s) // 2]) if len(offsets_s) > 0 else 0.0
+        q_mid = teme_to_j2000_matrix(window_start_utc + timedelta(seconds=mid_off))
+        r_out = np.asarray(r_teme, dtype=np.float64) @ q_mid.T
+        v_out = np.asarray(v_teme, dtype=np.float64) @ q_mid.T
         return r_out, v_out
 
 
@@ -346,3 +345,28 @@ def sample_trajectory(
             }
         )
     return points
+
+
+def state_to_orbital_elements(r_eci_km: np.ndarray, v_eci_km_s: np.ndarray) -> dict[str, float]:
+    """Compute osculating classical orbital elements from ECI state vector (km, km/s)."""
+    r = np.asarray(r_eci_km, dtype=np.float64)
+    v = np.asarray(v_eci_km_s, dtype=np.float64)
+    r_norm = float(np.linalg.norm(r))
+    v_norm = float(np.linalg.norm(v))
+    h = np.cross(r, v)
+    h_norm = float(np.linalg.norm(h))
+    inc_deg = float(np.degrees(np.arccos(np.clip(h[2] / max(h_norm, 1e-12), -1.0, 1.0))))
+    e_vec = ((v_norm * v_norm - MU_EARTH_KM3_S2 / r_norm) * r - float(np.dot(r, v)) * v) / MU_EARTH_KM3_S2
+    ecc = float(np.linalg.norm(e_vec))
+    energy = 0.5 * v_norm * v_norm - MU_EARTH_KM3_S2 / r_norm
+    sma_km = -MU_EARTH_KM3_S2 / (2.0 * energy) if abs(energy) > 1e-9 else r_norm
+    period_min = (2.0 * np.pi * np.sqrt(abs(sma_km) ** 3 / MU_EARTH_KM3_S2)) / 60.0
+    apogee_km = sma_km * (1.0 + ecc) - RE_EARTH_KM
+    perigee_km = sma_km * (1.0 - ecc) - RE_EARTH_KM
+    return {
+        "inclination_deg": round(inc_deg, 4),
+        "eccentricity": round(ecc, 6),
+        "orbital_period_min": round(float(period_min), 3),
+        "apogee_km": round(float(apogee_km), 3),
+        "perigee_km": round(float(perigee_km), 3),
+    }

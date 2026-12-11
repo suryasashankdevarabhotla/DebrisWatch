@@ -17,6 +17,7 @@ from .propagator import (
     SGP4Propagator,
     keplerian_to_eci,
     sample_trajectory,
+    state_to_orbital_elements,
 )
 from .ranking import assess_conjunction_risk, assign_ranks
 from .robustness import NOISY_DEFAULT_SEED, apply_tracking_variant
@@ -33,7 +34,7 @@ from .schemas import (
     VariantComparisonRow,
 )
 from .screening import compute_separation_series, global_minimum_separation, screen_pair
-from .tle import parse_tle_catalog
+from .tle import SGP4PropagationError, parse_tle_catalog
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 WINDOW_START_UTC = datetime(2026, 12, 6, 6, 0, 0, tzinfo=timezone.utc)
@@ -100,7 +101,7 @@ def _build_encounter_state_at_win_start(
 
 
 @lru_cache(maxsize=1)
-def _load_public_tle_catalog() -> tuple[list[dict], str]:
+def _load_public_tle_catalog() -> tuple[list[dict], str, str]:
     tle_path = DATA_DIR / "public_tle_snapshot.tle"
     meta_path = DATA_DIR / "public_tle_metadata.json"
     parsed_list = parse_tle_catalog(tle_path.read_text(encoding="utf-8"))
@@ -114,9 +115,10 @@ def _load_public_tle_catalog() -> tuple[list[dict], str]:
                 "parsed": p,
                 "object_type": meta.get("object_type", "PAYLOAD"),
                 "source": meta.get("source", "CelesTrak GP Public Snapshot"),
+                "snapshot_utc": meta.get("snapshot_utc", meta_json.get("snapshot_utc", "")),
             }
         )
-    return records, meta_json["attribution"]
+    return records, meta_json["attribution"], str(meta_json.get("snapshot_utc", ""))
 
 
 @lru_cache(maxsize=1)
@@ -171,7 +173,7 @@ def _build_conjunction_templates() -> dict:
         apply_stale_drift=True,
     )
 
-    # 2. DEBRIS-BETA: imminent tight encounter at t = 1.15h (4140s), 1.24 km miss, high Pc -> Adaptive Rank #2, Dist Rank #3
+    # 2. DEBRIS-BETA: two physical passes in 6h window (Pass 1 ~0.354h at ~14.8km, Pass 2 ~1.15h at ~1.12km)
     r_b, v_b = _build_encounter_state_at_win_start(
         primary_prop_nom=prim_prop,
         tca_offset_s=1.15 * 3600.0,
@@ -179,8 +181,8 @@ def _build_conjunction_templates() -> dict:
         crossing_inc_deg=35.0,
         retrograde_flip=False,
         bc_m2_kg=0.025,
-        speed_scale=1.025,
-        radial_climb_deg=-4.2,
+        speed_scale=1.0004,
+        radial_climb_deg=0.0,
     )
     beta = SecondaryTemplate(
         object_id="DEBRIS-BETA",
@@ -307,6 +309,39 @@ def _build_conjunction_templates() -> dict:
         ),
     ]
 
+    beta_burn_specs = [
+        CandidateBurnSpec(
+            option_id="beta_no_action",
+            label="No Action (Beta Baseline)",
+            description="Maintain baseline trajectory through the DEBRIS-BETA 07:09Z encounter.",
+            is_baseline=True,
+            burn_offset_s=None,
+            delta_v_rtn_m_s=(0.0, 0.0, 0.0),
+            mission_impact="No maneuver fuel cost; nominal imaging schedule.",
+            mission_impact_acceptable=True,
+        ),
+        CandidateBurnSpec(
+            option_id="beta_prograde_1",
+            label="Beta Option 1 · Early Phasing Boost",
+            description="Dedicated DEBRIS-BETA impulsive +0.58 m/s transverse burn at 06:27Z (TCA - 0.70 h).",
+            is_baseline=False,
+            burn_offset_s=0.45 * 3600.0,
+            delta_v_rtn_m_s=(0.0, 0.58, 0.0),
+            mission_impact="Low (+1.3 s phasing shift; nominal Earth-observation swath preserved).",
+            mission_impact_acceptable=True,
+        ),
+        CandidateBurnSpec(
+            option_id="beta_normal_2",
+            label="Beta Option 2 · Normal Clearance",
+            description="Dedicated DEBRIS-BETA impulsive +0.96 m/s out-of-plane burn at 06:39Z (TCA - 0.50 h).",
+            is_baseline=False,
+            burn_offset_s=0.65 * 3600.0,
+            delta_v_rtn_m_s=(0.0, 0.0, 0.96),
+            mission_impact="Moderate (0.5 deg roll slew; brief 60 s sensor pause).",
+            mission_impact_acceptable=True,
+        ),
+    ]
+
     return {
         "duration_s": duration_s,
         "window_end": window_end,
@@ -317,6 +352,7 @@ def _build_conjunction_templates() -> dict:
         "prim_hbr_m": prim_hbr_m,
         "secondaries": [alpha, beta, gamma, delta],
         "burn_specs": burn_specs,
+        "beta_burn_specs": beta_burn_specs,
     }
 
 
@@ -371,6 +407,51 @@ def _build_harmless_crossing_templates() -> dict:
     }
 
 
+def _make_tle_catalog_object(rec: dict, orbital_regime: str = "Public CelesTrak LEO") -> CatalogObject:
+    """Construct CatalogObject from a parsed CelesTrak TLE record (zero unprovided operator/health claims)."""
+    p = rec["parsed"]
+    return CatalogObject(
+        object_id=f"TLE-{p.norad_id}",
+        norad_id=p.norad_id,
+        name=p.name,
+        object_type=rec["object_type"],
+        source=rec["source"],
+        epoch_utc=p.epoch_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        propagation_model="SGP4",
+        is_fictional=False,
+        hard_body_radius_m=None,
+        tle_line1=p.line1,
+        tle_line2=p.line2,
+        orbital_regime=orbital_regime,
+        intl_designator=p.intl_designator,
+        inclination_deg=round(p.inclination_deg, 4),
+        eccentricity=round(p.eccentricity, 7),
+        orbital_period_min=p.orbital_period_min,
+        apogee_km=p.apogee_km,
+        perigee_km=p.perigee_km,
+        operator=None,
+        mission=None,
+        ownership=None,
+        reported_damage=None,
+        reported_damage_source=None,
+    )
+
+
+def _uncalculated_avoidance(alert: ConjunctionAlert) -> AvoidanceAnalysis:
+    return AvoidanceAnalysis(
+        supported=False,
+        target_alert_id=alert.alert_id,
+        unavailable_reason=(
+            f"No avoidance manoeuvre was calculated for {alert.secondary_name} at {alert.tca_utc}; "
+            "only baseline conjunction screening is shown."
+        ),
+        recommended_option_id=None,
+        recommendation_summary=f"No manoeuvre calculated for {alert.secondary_id} ({alert.tca_utc}).",
+        criterion_summary="Per-encounter maneuver binding active — each encounter shows only its own calculated options.",
+        options=[],
+    )
+
+
 @lru_cache(maxsize=8)
 def _compute_conjunction_variant_core(variant: TrackingVariant, seed: int) -> tuple[
     float,
@@ -378,7 +459,8 @@ def _compute_conjunction_variant_core(variant: TrackingVariant, seed: int) -> tu
     list[CatalogObject],
     dict[str, list],
     list[ConjunctionAlert],
-    AvoidanceAnalysis,
+    dict[str, AvoidanceAnalysis],
+    str,
 ]:
     tpl = _build_conjunction_templates()
     duration_s = tpl["duration_s"]
@@ -394,6 +476,7 @@ def _compute_conjunction_variant_core(variant: TrackingVariant, seed: int) -> tu
         window_end_utc=window_end,
         bc_m2_kg=tpl["prim_bc"],
     )
+    prim_oe = state_to_orbital_elements(tpl["prim_r0"], tpl["prim_v0"])
 
     objects: list[CatalogObject] = [
         CatalogObject(
@@ -407,6 +490,14 @@ def _compute_conjunction_variant_core(variant: TrackingVariant, seed: int) -> tu
             is_fictional=True,
             hard_body_radius_m=tpl["prim_hbr_m"],
             orbital_regime="LEO 540 km SSO",
+            inclination_deg=prim_oe["inclination_deg"],
+            eccentricity=prim_oe["eccentricity"],
+            orbital_period_min=prim_oe["orbital_period_min"],
+            apogee_km=prim_oe["apogee_km"],
+            perigee_km=prim_oe["perigee_km"],
+            operator="DebrisWatch Simulated Mission Operations (Fictional)",
+            mission="Simulated 540 km SSO Earth Observation (Demo)",
+            ownership="DebrisWatch Fictional Civilian Fleet",
         )
     ]
 
@@ -440,6 +531,7 @@ def _compute_conjunction_variant_core(variant: TrackingVariant, seed: int) -> tu
             window_end_utc=window_end,
             bc_m2_kg=pert.bc_m2_kg,
         )
+        sec_oe = state_to_orbital_elements(pert.r_epoch_eci_km, pert.v_epoch_eci_km_s)
 
         objects.append(
             CatalogObject(
@@ -453,6 +545,11 @@ def _compute_conjunction_variant_core(variant: TrackingVariant, seed: int) -> tu
                 is_fictional=True,
                 hard_body_radius_m=pert.hbr_m,
                 orbital_regime="LEO 540 km",
+                inclination_deg=sec_oe["inclination_deg"],
+                eccentricity=sec_oe["eccentricity"],
+                orbital_period_min=sec_oe["orbital_period_min"],
+                apogee_km=sec_oe["apogee_km"],
+                perigee_km=sec_oe["perigee_km"],
             )
         )
         trajectories[sec.object_id] = sample_trajectory(sec_prop, WINDOW_START_UTC, duration_s, step_s=60.0)
@@ -549,15 +646,32 @@ def _compute_conjunction_variant_core(variant: TrackingVariant, seed: int) -> tu
                 focus_tca_offset_s=hit.tca_offset_s,
             )
 
+            tca_compact = hit.tca_utc.strftime("%Y%m%dT%H%M%SZ")
+            passed_reason = (
+                f"Passed 24h, <= 1.0 km, >= 1.0 km/s simulated conjunction criteria "
+                f"(predicted miss {hit.min_separation_km:.3f} km at {hit.relative_speed_km_s:.2f} km/s); "
+                "thresholds flag review only, not proof of collision."
+                if (hit.min_separation_km <= 1.0 and hit.relative_speed_km_s >= 1.0)
+                else (
+                    f"Flagged under extended <= 25 km scenario screening (predicted miss "
+                    f"{hit.min_separation_km:.3f} km at {hit.relative_speed_km_s:.2f} km/s); thresholds are display criteria only."
+                )
+            )
+
             raw_alerts.append(
                 {
-                    "alert_id": f"{variant}-{sec.object_id.lower()}",
+                    "alert_id": f"sim-{variant}-civsat-1-{sec.object_id.lower()}-{tca_compact}",
+                    "alert_kind": "SIMULATED_ENCOUNTER",
                     "primary_id": "CIVSAT-1",
+                    "primary_name": "CIVSAT-1 (TerraWatch)",
+                    "primary_norad_id": None,
                     "secondary_id": sec.object_id,
+                    "secondary_norad_id": None,
                     "secondary_name": sec.name,
                     "secondary_type": sec.object_type,
                     "source": sec.source,
                     "epoch_utc": pert.epoch_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "data_age_hours": round(pert.epoch_age_hours, 2),
                     "tca_utc": hit.tca_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "tca_offset_s": round(hit.tca_offset_s, 3),
                     "time_to_tca_hours": round(time_to_tca_h, 3),
@@ -573,8 +687,11 @@ def _compute_conjunction_variant_core(variant: TrackingVariant, seed: int) -> tu
                     "adaptive_score": risk.adaptive_score,
                     "data_freshness_label": pert.freshness_label,
                     "data_confidence": pert.data_confidence,
+                    "passed_filter_reason": passed_reason,
                     "rank_drivers": risk.rank_drivers,
                     "crossing_geometry_note": None,
+                    "reported_damage": None,
+                    "reported_damage_source": None,
                     "primary_tca_eci_km": [round(float(x), 5) for x in hit.primary_eci_km],
                     "secondary_tca_eci_km": [round(float(x), 5) for x in hit.secondary_eci_km],
                     "primary_tca_vel_eci_km_s": [round(float(x), 6) for x in hit.primary_vel_eci_km_s],
@@ -584,54 +701,68 @@ def _compute_conjunction_variant_core(variant: TrackingVariant, seed: int) -> tu
                 }
             )
 
-    tle_records, _ = _load_public_tle_catalog()
+    tle_records, _, snapshot_utc = _load_public_tle_catalog()
     for rec in tle_records[:4]:
         p = rec["parsed"]
         bg_id = f"TLE-{p.norad_id}"
         bg_prop = SGP4Propagator(p)
-        objects.append(
-            CatalogObject(
-                object_id=bg_id,
-                norad_id=p.norad_id,
-                name=p.name,
-                object_type=rec["object_type"],
-                source=rec["source"],
-                epoch_utc=p.epoch_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                propagation_model="SGP4",
-                is_fictional=False,
-                hard_body_radius_m=None,
-                tle_line1=p.line1,
-                tle_line2=p.line2,
-                orbital_regime="LEO Public Catalog",
-            )
-        )
+        objects.append(_make_tle_catalog_object(rec, orbital_regime="LEO Public Catalog"))
         trajectories[bg_id] = sample_trajectory(bg_prop, WINDOW_START_UTC, duration_s, step_s=120.0)
 
     ranked_raw = assign_ranks(raw_alerts)
     alerts = [ConjunctionAlert(**item) for item in ranked_raw]
 
-    target_alert = next(
-        (a for a in alerts if a.secondary_id == "DEBRIS-ALPHA"),
-        alerts[0],
-    )
-    avoidance = evaluate_avoidance_options(
-        primary_id="CIVSAT-1",
-        primary_epoch_utc=WINDOW_START_UTC,
-        primary_r0_eci_km=tpl["prim_r0"],
-        primary_v0_eci_km_s=tpl["prim_v0"],
-        primary_bc_m2_kg=tpl["prim_bc"],
-        primary_cov_rtn_km2=prim_cov,
-        primary_hbr_m=tpl["prim_hbr_m"],
-        target_alert_id=target_alert.alert_id,
-        target_secondary_id=target_alert.secondary_id,
-        secondary_objects=secondary_runtime,
-        burn_specs=tpl["burn_specs"],
-        window_start_utc=WINDOW_START_UTC,
-        duration_s=duration_s,
-        constraints=AvoidanceConstraints(),
-        is_fictional=True,
-    )
-    return duration_s, window_end, objects, trajectories, alerts, avoidance
+    alpha_alert = next((a for a in alerts if a.secondary_id == "DEBRIS-ALPHA"), alerts[0])
+    # Tightest DEBRIS-BETA pass (at ~1.15h) gets its own Beta maneuver suite; second distant Beta pass does not borrow Alpha's
+    beta_passes = [a for a in alerts if a.secondary_id == "DEBRIS-BETA"]
+    beta_primary_alert = min(beta_passes, key=lambda a: a.min_separation_km) if beta_passes else None
+
+    avoidance_by_alert: dict[str, AvoidanceAnalysis] = {}
+    for al in alerts:
+        if al.alert_id == alpha_alert.alert_id:
+            avoidance_by_alert[al.alert_id] = evaluate_avoidance_options(
+                primary_id="CIVSAT-1",
+                primary_epoch_utc=WINDOW_START_UTC,
+                primary_r0_eci_km=tpl["prim_r0"],
+                primary_v0_eci_km_s=tpl["prim_v0"],
+                primary_bc_m2_kg=tpl["prim_bc"],
+                primary_cov_rtn_km2=prim_cov,
+                primary_hbr_m=tpl["prim_hbr_m"],
+                target_alert_id=al.alert_id,
+                target_secondary_id=al.secondary_id,
+                secondary_objects=secondary_runtime,
+                burn_specs=tpl["burn_specs"],
+                window_start_utc=WINDOW_START_UTC,
+                duration_s=duration_s,
+                constraints=AvoidanceConstraints(),
+                is_fictional=True,
+                target_tca_offset_s=al.tca_offset_s,
+                baseline_min_sep_km=al.min_separation_km,
+            )
+        elif beta_primary_alert is not None and al.alert_id == beta_primary_alert.alert_id:
+            avoidance_by_alert[al.alert_id] = evaluate_avoidance_options(
+                primary_id="CIVSAT-1",
+                primary_epoch_utc=WINDOW_START_UTC,
+                primary_r0_eci_km=tpl["prim_r0"],
+                primary_v0_eci_km_s=tpl["prim_v0"],
+                primary_bc_m2_kg=tpl["prim_bc"],
+                primary_cov_rtn_km2=prim_cov,
+                primary_hbr_m=tpl["prim_hbr_m"],
+                target_alert_id=al.alert_id,
+                target_secondary_id=al.secondary_id,
+                secondary_objects=secondary_runtime,
+                burn_specs=tpl["beta_burn_specs"],
+                window_start_utc=WINDOW_START_UTC,
+                duration_s=duration_s,
+                constraints=AvoidanceConstraints(),
+                is_fictional=True,
+                target_tca_offset_s=al.tca_offset_s,
+                baseline_min_sep_km=al.min_separation_km,
+            )
+        else:
+            avoidance_by_alert[al.alert_id] = _uncalculated_avoidance(al)
+
+    return duration_s, window_end, objects, trajectories, alerts, avoidance_by_alert, snapshot_utc
 
 
 def _run_conjunction_scenario(
@@ -644,54 +775,83 @@ def _run_conjunction_scenario(
     seed: int = NOISY_DEFAULT_SEED,
     include_variant_table: bool = True,
 ) -> ScenarioSimulationResult:
-    duration_s, window_end, objects, trajectories, alerts, avoidance = _compute_conjunction_variant_core(
+    duration_s, window_end, objects, trajectories, alerts, avoidance_by_alert, snapshot_utc = _compute_conjunction_variant_core(
         variant, seed
     )
     target_alert = next((a for a in alerts if a.secondary_id == "DEBRIS-ALPHA"), alerts[0])
+    avoidance = avoidance_by_alert[target_alert.alert_id]
 
-    variant_rows: list[VariantComparisonRow] = []
+    variant_comparison_by_alert: dict[str, list[VariantComparisonRow]] = {}
     if include_variant_table:
-        for v_name in ("nominal", "stale", "incomplete", "noisy"):
-            _, _, _, _, v_alerts, v_avoid = _compute_conjunction_variant_core(
-                v_name, seed  # type: ignore[arg-type]
-            )
-            alpha_a = next(a for a in v_alerts if a.secondary_id == "DEBRIS-ALPHA")
-            rec_opt = next(
-                (o for o in v_avoid.options if o.option_id == v_avoid.recommended_option_id),
-                None,
-            )
-            if v_name == "nominal":
-                exp = "Baseline fresh state & full covariance: Option A (0.36 m/s) qualifies at lowest fuel."
-            elif v_name == "stale":
-                exp = (
-                    "42 h stale epoch shifts TCA/miss & enlarges along-track uncertainty (diluting Simulated Pc); "
-                    "Option A fails 2.5-sigma clearance, switching recommendation to Option B (0.92 m/s)."
+        variant_cores = {
+            v_name: _compute_conjunction_variant_core(v_name, seed)  # type: ignore[arg-type]
+            for v_name in ("nominal", "stale", "incomplete", "noisy")
+        }
+        for base_alert in alerts:
+            rows: list[VariantComparisonRow] = []
+            for v_name in ("nominal", "stale", "incomplete", "noisy"):
+                _, _, _, _, v_alerts, v_avoid_map, _ = variant_cores[v_name]
+                # Match same secondary object + closest pass in time
+                same_sec = [a for a in v_alerts if a.secondary_id == base_alert.secondary_id]
+                matched = min(
+                    same_sec,
+                    key=lambda a: abs(a.tca_offset_s - base_alert.tca_offset_s),
+                ) if same_sec else v_alerts[0]
+                v_avoid = v_avoid_map.get(matched.alert_id)
+                rec_opt = (
+                    next((o for o in v_avoid.options if o.option_id == v_avoid.recommended_option_id), None)
+                    if v_avoid
+                    else None
                 )
-            elif v_name == "incomplete":
-                exp = (
-                    "Covariance missing (stays null -> Pc unavailable); switches to Screening Priority and holds "
-                    "automated burn recommendation pending tracking update."
-                )
-            else:
-                exp = f"Seeded measurement noise (seed {seed}) perturbs TCA, miss distance, Pc, and clearance margins."
+                if v_avoid and not v_avoid.supported:
+                    rec_label = "No Maneuver Calculated"
+                    rec_dv = None
+                elif rec_opt:
+                    rec_label = rec_opt.label
+                    rec_dv = rec_opt.delta_v_magnitude_m_s
+                else:
+                    rec_label = "Hold / None Certified"
+                    rec_dv = None
 
-            variant_rows.append(
-                VariantComparisonRow(
-                    variant=v_name,  # type: ignore[arg-type]
-                    tca_utc=alpha_a.tca_utc,
-                    min_separation_km=alpha_a.min_separation_km,
-                    pc=alpha_a.pc,
-                    pc_label=alpha_a.pc_label,
-                    adaptive_rank=alpha_a.adaptive_rank,
-                    risk_tier=alpha_a.risk_tier,
-                    screening_priority=alpha_a.screening_priority,
-                    data_confidence=alpha_a.data_confidence,
-                    recommended_option_label=rec_opt.label if rec_opt else "Hold / None Certified",
-                    recommended_delta_v_m_s=rec_opt.delta_v_magnitude_m_s if rec_opt else None,
-                    change_explanation=exp,
-                )
-            )
+                if v_name == "nominal":
+                    exp = (
+                        f"Baseline fresh state & full covariance for {matched.secondary_id}: "
+                        f"{rec_label} qualifies at lowest delta-v."
+                        if rec_opt
+                        else f"Baseline fresh state & full covariance for {matched.secondary_id}."
+                    )
+                elif v_name == "stale":
+                    exp = (
+                        f"42 h stale epoch shifts {matched.secondary_id} miss/covariance and reduces confidence "
+                        "(diluting Simulated Pc rather than inflating risk)."
+                    )
+                elif v_name == "incomplete":
+                    exp = (
+                        f"Covariance missing for {matched.secondary_id} (Pc unavailable); switches to "
+                        "Screening Priority and holds automated burn certification."
+                    )
+                else:
+                    exp = f"Seeded measurement noise (seed {seed}) perturbs {matched.secondary_id} TCA, miss, and Pc."
 
+                rows.append(
+                    VariantComparisonRow(
+                        variant=v_name,  # type: ignore[arg-type]
+                        tca_utc=matched.tca_utc,
+                        min_separation_km=matched.min_separation_km,
+                        pc=matched.pc,
+                        pc_label=matched.pc_label,
+                        adaptive_rank=matched.adaptive_rank,
+                        risk_tier=matched.risk_tier,
+                        screening_priority=matched.screening_priority,
+                        data_confidence=matched.data_confidence,
+                        recommended_option_label=rec_label,
+                        recommended_delta_v_m_s=rec_dv,
+                        change_explanation=exp,
+                    )
+                )
+            variant_comparison_by_alert[base_alert.alert_id] = rows
+
+    variant_rows = variant_comparison_by_alert.get(target_alert.alert_id, [])
     default_clock = WINDOW_START_UTC + timedelta(seconds=max(0.0, target_alert.tca_offset_s - 180.0))
 
     return ScenarioSimulationResult(
@@ -708,11 +868,20 @@ def _run_conjunction_scenario(
         default_clock_utc=default_clock.strftime("%Y-%m-%dT%H:%M:%SZ"),
         duration_s=duration_s,
         primary_object_id="CIVSAT-1",
+        catalog_total_count=len(objects),
+        catalog_plotted_count=len(trajectories),
+        catalog_failed_count=max(0, len(objects) - len(trajectories)),
+        catalog_source_name="DebrisWatch Fictional Safety Scenario + CelesTrak Context",
+        catalog_fetch_utc=snapshot_utc or "2026-12-06T06:07:30Z",
         objects=objects,
         trajectories=trajectories,
         alerts=alerts,
         avoidance=avoidance,
+        avoidance_by_alert=avoidance_by_alert,
         variant_comparison=variant_rows,
+        variant_comparison_by_alert=variant_comparison_by_alert,
+        health_feed_status="DISCONNECTED",
+        health_alerts=[],
         data_source_label="Fictional Civilian Orbital-Safety Simulation (DOP853 J2+Drag + CelesTrak Context)",
         computed_at_utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
@@ -775,13 +944,16 @@ def _run_harmless_crossing(variant: TrackingVariant, seed: int = NOISY_DEFAULT_S
     )
 
     alert = ConjunctionAlert(
-        alert_id="replay-1-safe-crossing",
+        alert_id=f"sim-{variant}-civsat-1-crossing-{closest.tca_utc.strftime('%Y%m%dT%H%M%SZ')}",
+        alert_kind="SAFE_CROSSING",
         primary_id="CIVSAT-1",
+        primary_name="CIVSAT-1 (TerraWatch)",
         secondary_id=sec.object_id,
         secondary_name=sec.name,
         secondary_type=sec.object_type,  # type: ignore[arg-type]
         source=sec.source,
         epoch_utc=pert.epoch_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        data_age_hours=round(pert.epoch_age_hours, 2),
         tca_utc=closest.tca_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
         tca_offset_s=round(closest.tca_offset_s, 3),
         time_to_tca_hours=round(closest.tca_offset_s / 3600.0, 3),
@@ -797,6 +969,7 @@ def _run_harmless_crossing(variant: TrackingVariant, seed: int = NOISY_DEFAULT_S
         adaptive_score=risk.adaptive_score,
         data_freshness_label=pert.freshness_label,
         data_confidence=pert.data_confidence,
+        passed_filter_reason="Did not exceed threshold; shown as an equal-UTC safe crossing verification (17.3 min phasing gap).",
         rank_drivers=risk.rank_drivers,
         crossing_geometry_note=sec.crossing_note,
         primary_tca_eci_km=[round(float(x), 5) for x in closest.primary_eci_km],
@@ -807,6 +980,8 @@ def _run_harmless_crossing(variant: TrackingVariant, seed: int = NOISY_DEFAULT_S
         separation_series=sep_series,
     )
 
+    prim_oe = state_to_orbital_elements(tpl["prim_r0"], tpl["prim_v0"])
+    sec_oe = state_to_orbital_elements(pert.r_epoch_eci_km, pert.v_epoch_eci_km_s)
     objects = [
         CatalogObject(
             object_id="CIVSAT-1",
@@ -818,6 +993,13 @@ def _run_harmless_crossing(variant: TrackingVariant, seed: int = NOISY_DEFAULT_S
             is_fictional=True,
             hard_body_radius_m=tpl["prim_hbr_m"],
             orbital_regime="LEO 540 km SSO",
+            inclination_deg=prim_oe["inclination_deg"],
+            eccentricity=prim_oe["eccentricity"],
+            orbital_period_min=prim_oe["orbital_period_min"],
+            apogee_km=prim_oe["apogee_km"],
+            perigee_km=prim_oe["perigee_km"],
+            operator="DebrisWatch Simulated Mission Operations (Fictional)",
+            mission="Simulated 540 km SSO Earth Observation (Demo)",
         ),
         CatalogObject(
             object_id=sec.object_id,
@@ -829,12 +1011,27 @@ def _run_harmless_crossing(variant: TrackingVariant, seed: int = NOISY_DEFAULT_S
             is_fictional=True,
             hard_body_radius_m=pert.hbr_m,
             orbital_regime="LEO 540 km Crossing",
+            inclination_deg=sec_oe["inclination_deg"],
+            eccentricity=sec_oe["eccentricity"],
+            orbital_period_min=sec_oe["orbital_period_min"],
+            apogee_km=sec_oe["apogee_km"],
+            perigee_km=sec_oe["perigee_km"],
         ),
     ]
     trajectories = {
         "CIVSAT-1": sample_trajectory(prim_prop, WINDOW_START_UTC, duration_s, step_s=45.0),
         sec.object_id: sample_trajectory(sec_prop, WINDOW_START_UTC, duration_s, step_s=45.0),
     }
+
+    safe_avoidance = AvoidanceAnalysis(
+        supported=False,
+        target_alert_id=alert.alert_id,
+        unavailable_reason="No avoidance maneuver required: phased crossing maintains safe separation.",
+        recommended_option_id=None,
+        recommendation_summary="No maneuver required — orbits cross at different UTC times.",
+        criterion_summary="Screening threshold 50.0 km triggered 0 collision alerts.",
+        options=[],
+    )
 
     return ScenarioSimulationResult(
         scenario_id="replay-1-harmless-crossing",
@@ -853,132 +1050,166 @@ def _run_harmless_crossing(variant: TrackingVariant, seed: int = NOISY_DEFAULT_S
         default_clock_utc=WINDOW_START_UTC.strftime("%Y-%m-%dT%H:%M:%SZ"),
         duration_s=duration_s,
         primary_object_id="CIVSAT-1",
+        catalog_total_count=len(objects),
+        catalog_plotted_count=len(trajectories),
+        catalog_failed_count=0,
+        catalog_source_name="DebrisWatch Fictional Crossing Demo",
+        catalog_fetch_utc="2026-12-06T06:00:00Z",
         objects=objects,
         trajectories=trajectories,
         alerts=[alert],
-        avoidance=AvoidanceAnalysis(
-            supported=False,
-            target_alert_id=alert.alert_id,
-            unavailable_reason="No avoidance maneuver required: phased crossing maintains safe separation.",
-            recommended_option_id=None,
-            recommendation_summary="No maneuver required — orbits cross at different UTC times.",
-            criterion_summary="Screening threshold 50.0 km triggered 0 collision alerts.",
-            options=[],
-        ),
+        avoidance=safe_avoidance,
+        avoidance_by_alert={alert.alert_id: safe_avoidance},
         variant_comparison=[],
+        variant_comparison_by_alert={},
+        health_feed_status="DISCONNECTED",
+        health_alerts=[],
         data_source_label="Fictional Civilian Orbital-Safety Simulation (DOP853 J2+Drag)",
         computed_at_utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
 
 
 def _run_public_tle_catalog(variant: TrackingVariant, seed: int = NOISY_DEFAULT_SEED) -> ScenarioSimulationResult:
-    """Replay public CelesTrak TLE snapshot with SGP4, strictly showing Pc unavailable."""
-    tle_records, attribution = _load_public_tle_catalog()
-    duration_s = 6.0 * 3600.0
+    """Propagate every valid CelesTrak GP object over 24h via SGP4, strictly reporting Pc unavailable."""
+    tle_records, attribution, snapshot_utc = _load_public_tle_catalog()
+    duration_s = 24.0 * 3600.0
     window_end = WINDOW_START_UTC + timedelta(seconds=duration_s)
-
-    # Primary public satellite: SENTINEL-2B (42063) — has real ~57.6 km pass with IRIDIUM 33 DEB inside 6h!
-    # Also include ISS (ZARYA) and all free-flying catalog objects (excluding co-located docked modules 49044, 53239)
-    filtered = [r for r in tle_records if r["parsed"].norad_id not in (49044, 53239)]
-    prim_rec = next(r for r in filtered if r["parsed"].norad_id == 42063)
-    prim_parsed = prim_rec["parsed"]
-    prim_id = f"TLE-{prim_parsed.norad_id}"
-    prim_prop = SGP4Propagator(prim_parsed)
 
     objects: list[CatalogObject] = []
     trajectories: dict[str, list] = {}
-    raw_alerts: list[dict] = []
+    props_by_id: dict[str, tuple[dict, SGP4Propagator]] = {}
+    failed_count = 0
 
-    for rec in filtered:
+    for rec in tle_records:
         p = rec["parsed"]
         oid = f"TLE-{p.norad_id}"
         prop = SGP4Propagator(p)
-        objects.append(
-            CatalogObject(
-                object_id=oid,
-                norad_id=p.norad_id,
-                name=p.name,
-                object_type=rec["object_type"],
-                source=rec["source"],
-                epoch_utc=p.epoch_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                propagation_model="SGP4",
-                is_fictional=False,
-                hard_body_radius_m=None,
-                tle_line1=p.line1,
-                tle_line2=p.line2,
-                orbital_regime="Public CelesTrak LEO",
-            )
-        )
-        # Keep trajectory sampling lighter (120s) for 30 background catalog objects
-        trajectories[oid] = sample_trajectory(prop, WINDOW_START_UTC, duration_s, step_s=120.0)
-
-        if p.norad_id == prim_parsed.norad_id:
+        try:
+            traj = sample_trajectory(prop, WINDOW_START_UTC, duration_s, step_s=240.0)
+        except SGP4PropagationError:
+            failed_count += 1
             continue
+        objects.append(_make_tle_catalog_object(rec, orbital_regime="Public CelesTrak LEO"))
+        trajectories[oid] = traj
+        props_by_id[oid] = (rec, prop)
 
-        hits = screen_pair(prim_prop, prop, WINDOW_START_UTC, duration_s, threshold_km=250.0, coarse_step_s=20.0)
-        for hit in hits:
-            age_h = max(0.0, (WINDOW_START_UTC - p.epoch_utc).total_seconds() / 3600.0)
-            # Public TLEs have NO covariance and NO HBR -> strictly "Pc unavailable"
-            risk = assess_conjunction_risk(
-                min_separation_km=hit.min_separation_km,
-                time_to_tca_hours=hit.tca_offset_s / 3600.0,
-                relative_speed_km_s=hit.relative_speed_km_s,
-                pc=None,
-                pc_status="UNAVAILABLE",
-                data_confidence="MISSING_UNCERTAINTY",
-                epoch_age_hours=age_h,
+    # Primary hub on Earth globe: ISS (25544) highlighted alongside full catalog; screen key free-flying conjunction pairs
+    prim_default_id = "TLE-25544" if "TLE-25544" in props_by_id else next(iter(props_by_id))
+    screen_primaries = [25544, 42063, 29738, 39084, 43013]
+    docked_clusters = ({25544, 49044}, {48274, 53239})
+    seen_pass_keys: set[tuple[int, int, int]] = set()
+    raw_alerts: list[dict] = []
+
+    for prim_norad in screen_primaries:
+        prim_oid = f"TLE-{prim_norad}"
+        if prim_oid not in props_by_id:
+            continue
+        prim_rec, prim_prop = props_by_id[prim_oid]
+        prim_parsed = prim_rec["parsed"]
+
+        for sec_oid, (sec_rec, sec_prop) in props_by_id.items():
+            sec_parsed = sec_rec["parsed"]
+            if sec_parsed.norad_id == prim_norad:
+                continue
+            pair_set = {prim_norad, sec_parsed.norad_id}
+            if any(pair_set == cl for cl in docked_clusters):
+                continue
+
+            hits = screen_pair(
+                prim_prop, sec_prop, WINDOW_START_UTC, duration_s, threshold_km=140.0, coarse_step_s=20.0
             )
-            sep_series = compute_separation_series(
-                prim_prop, prop, WINDOW_START_UTC, duration_s, step_s=120.0, focus_tca_offset_s=hit.tca_offset_s
-            )
-            raw_alerts.append(
-                {
-                    "alert_id": f"public-{prim_parsed.norad_id}-{p.norad_id}",
-                    "primary_id": prim_id,
-                    "secondary_id": oid,
-                    "secondary_name": p.name,
-                    "secondary_type": rec["object_type"],
-                    "source": rec["source"],
-                    "epoch_utc": p.epoch_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "tca_utc": hit.tca_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "tca_offset_s": round(hit.tca_offset_s, 3),
-                    "time_to_tca_hours": round(hit.tca_offset_s / 3600.0, 3),
-                    "min_separation_km": round(hit.min_separation_km, 4),
-                    "relative_speed_km_s": round(hit.relative_speed_km_s, 4),
-                    "pc": None,
-                    "pc_status": "UNAVAILABLE",
-                    "pc_label": "Pc unavailable",
-                    "risk_tier": risk.risk_tier,
-                    "screening_priority": risk.screening_priority,
-                    "adaptive_rank": 0,
-                    "distance_baseline_rank": 0,
-                    "adaptive_score": risk.adaptive_score,
-                    "data_freshness_label": f"TLE Epoch ({age_h:.1f} h old)",
-                    "data_confidence": "MISSING_UNCERTAINTY",
-                    "rank_drivers": risk.rank_drivers,
-                    "crossing_geometry_note": None,
-                    "primary_tca_eci_km": [round(float(x), 5) for x in hit.primary_eci_km],
-                    "secondary_tca_eci_km": [round(float(x), 5) for x in hit.secondary_eci_km],
-                    "primary_tca_vel_eci_km_s": [round(float(x), 6) for x in hit.primary_vel_eci_km_s],
-                    "secondary_tca_vel_eci_km_s": [round(float(x), 6) for x in hit.secondary_vel_eci_km_s],
-                    "uncertainty": None,
-                    "separation_series": sep_series,
-                }
-            )
+            for hit in hits:
+                lo_id, hi_id = sorted((prim_norad, sec_parsed.norad_id))
+                bucket_key = (lo_id, hi_id, round(hit.tca_offset_s / 60.0))
+                if bucket_key in seen_pass_keys:
+                    continue
+                seen_pass_keys.add(bucket_key)
+
+                age_h = max(0.0, (WINDOW_START_UTC - sec_parsed.epoch_utc).total_seconds() / 3600.0)
+                risk = assess_conjunction_risk(
+                    min_separation_km=hit.min_separation_km,
+                    time_to_tca_hours=hit.tca_offset_s / 3600.0,
+                    relative_speed_km_s=hit.relative_speed_km_s,
+                    pc=None,
+                    pc_status="UNAVAILABLE",
+                    data_confidence="MISSING_UNCERTAINTY",
+                    epoch_age_hours=age_h,
+                )
+                sep_series = compute_separation_series(
+                    prim_prop, sec_prop, WINDOW_START_UTC, duration_s, step_s=240.0, focus_tca_offset_s=hit.tca_offset_s
+                )
+                tca_compact = hit.tca_utc.strftime("%Y%m%dT%H%M%SZ")
+                passed_reason = (
+                    f"Passed 24h CelesTrak GP catalog watch (predicted miss {hit.min_separation_km:.2f} km, "
+                    f"relative speed {hit.relative_speed_km_s:.2f} km/s); thresholds are display criteria, not proof of collision."
+                )
+                raw_alerts.append(
+                    {
+                        "alert_id": f"pub-{prim_norad}-{sec_parsed.norad_id}-{tca_compact}",
+                        "alert_kind": "PUBLISHED_CONJUNCTION",
+                        "primary_id": prim_oid,
+                        "primary_name": prim_parsed.name,
+                        "primary_norad_id": prim_norad,
+                        "secondary_id": sec_oid,
+                        "secondary_norad_id": sec_parsed.norad_id,
+                        "secondary_name": sec_parsed.name,
+                        "secondary_type": sec_rec["object_type"],
+                        "source": sec_rec["source"],
+                        "epoch_utc": sec_parsed.epoch_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "data_age_hours": round(age_h, 2),
+                        "tca_utc": hit.tca_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "tca_offset_s": round(hit.tca_offset_s, 3),
+                        "time_to_tca_hours": round(hit.tca_offset_s / 3600.0, 3),
+                        "min_separation_km": round(hit.min_separation_km, 4),
+                        "relative_speed_km_s": round(hit.relative_speed_km_s, 4),
+                        "pc": None,
+                        "pc_status": "UNAVAILABLE",
+                        "pc_label": "Pc unavailable",
+                        "risk_tier": risk.risk_tier,
+                        "screening_priority": risk.screening_priority,
+                        "adaptive_rank": 0,
+                        "distance_baseline_rank": 0,
+                        "adaptive_score": risk.adaptive_score,
+                        "data_freshness_label": f"TLE Epoch ({age_h:.1f} h old)",
+                        "data_confidence": "MISSING_UNCERTAINTY",
+                        "passed_filter_reason": passed_reason,
+                        "rank_drivers": risk.rank_drivers,
+                        "crossing_geometry_note": None,
+                        "reported_damage": None,
+                        "reported_damage_source": None,
+                        "primary_tca_eci_km": [round(float(x), 5) for x in hit.primary_eci_km],
+                        "secondary_tca_eci_km": [round(float(x), 5) for x in hit.secondary_eci_km],
+                        "primary_tca_vel_eci_km_s": [round(float(x), 6) for x in hit.primary_vel_eci_km_s],
+                        "secondary_tca_vel_eci_km_s": [round(float(x), 6) for x in hit.secondary_vel_eci_km_s],
+                        "uncertainty": None,
+                        "separation_series": sep_series,
+                    }
+                )
 
     ranked_raw = assign_ranks(raw_alerts)
     alerts = [ConjunctionAlert(**item) for item in ranked_raw]
-    default_clock = (
-        WINDOW_START_UTC + timedelta(seconds=max(0.0, alerts[0].tca_offset_s - 180.0))
-        if alerts
-        else WINDOW_START_UTC
-    )
+    avoidance_by_alert = {
+        al.alert_id: AvoidanceAnalysis(
+            supported=False,
+            target_alert_id=al.alert_id,
+            unavailable_reason=(
+                f"No avoidance manoeuvre was calculated for {al.primary_name} vs {al.secondary_name}: "
+                "simulated burns are restricted to fictional scenarios; DebrisWatch never commands real spacecraft."
+            ),
+            recommended_option_id=None,
+            recommendation_summary="Public prediction only — no maneuver calculated for real spacecraft.",
+            criterion_summary="Public TLEs lack covariance; Pc unavailable.",
+            options=[],
+        )
+        for al in alerts
+    }
+    default_clock = WINDOW_START_UTC + timedelta(seconds=600.0)
 
     return ScenarioSimulationResult(
         scenario_id="public-tle-catalog",
         replay_preset_number=None,
-        title="Public TLE Snapshot · SENTINEL-2B",
-        subtitle="30 real CelesTrak GP objects propagated via SGP4 (Pc unavailable)",
+        title="Public Satellite Catalog · CelesTrak SGP4 (24h)",
+        subtitle=f"{len(objects)}/{len(tle_records)} real CelesTrak GP objects plotted via SGP4 (Pc unavailable)",
         description=(
             f"{attribution} Public TLEs lack covariance matrices and hard-body sizes, so collision probability "
             "is strictly reported as 'Pc unavailable' and ranked by Screening Priority. Real spacecraft cannot be commanded."
@@ -990,7 +1221,12 @@ def _run_public_tle_catalog(variant: TrackingVariant, seed: int = NOISY_DEFAULT_
         window_end_utc=window_end.strftime("%Y-%m-%dT%H:%M:%SZ"),
         default_clock_utc=default_clock.strftime("%Y-%m-%dT%H:%M:%SZ"),
         duration_s=duration_s,
-        primary_object_id=prim_id,
+        primary_object_id=prim_default_id,
+        catalog_total_count=len(tle_records),
+        catalog_plotted_count=len(objects),
+        catalog_failed_count=failed_count,
+        catalog_source_name="CelesTrak GP Public Catalog Snapshot",
+        catalog_fetch_utc=snapshot_utc or "2026-12-06T06:07:30Z",
         objects=objects,
         trajectories=trajectories,
         alerts=alerts,
@@ -1003,8 +1239,12 @@ def _run_public_tle_catalog(variant: TrackingVariant, seed: int = NOISY_DEFAULT_
             criterion_summary="Public TLEs lack covariance; ranked by Screening Priority.",
             options=[],
         ),
+        avoidance_by_alert=avoidance_by_alert,
         variant_comparison=[],
-        data_source_label="CelesTrak GP Public TLE Snapshot (2026-12-06 UTC) · SGP4",
+        variant_comparison_by_alert={},
+        health_feed_status="DISCONNECTED",
+        health_alerts=[],
+        data_source_label=f"CelesTrak GP Public Snapshot ({snapshot_utc or '2026-12-06T06:07:30Z'}) · SGP4",
         computed_at_utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
 
@@ -1041,7 +1281,7 @@ SCENARIO_CATALOG: list[ScenarioSummary] = [
         scenario_id="public-tle-catalog",
         replay_preset_number=None,
         title="Public Catalog · CelesTrak SGP4",
-        subtitle="30 real space objects (Pc unavailable, Screening Priority)",
+        subtitle="32 real space objects (Pc unavailable, Screening Priority)",
         is_fictional=False,
         default_variant="nominal",
         supports_avoidance=False,
@@ -1115,6 +1355,12 @@ def screen_custom_tle_request(req: CustomTLEScreenRequest) -> ScenarioSimulation
             tle_line1=prim.line1,
             tle_line2=prim.line2,
             orbital_regime="Custom SGP4",
+            intl_designator=prim.intl_designator,
+            inclination_deg=round(prim.inclination_deg, 4),
+            eccentricity=round(prim.eccentricity, 7),
+            orbital_period_min=prim.orbital_period_min,
+            apogee_km=prim.apogee_km,
+            perigee_km=prim.perigee_km,
         )
     ]
     trajectories = {prim_id: sample_trajectory(prim_prop, t_start, duration_s, step_s=60.0)}
@@ -1137,6 +1383,12 @@ def screen_custom_tle_request(req: CustomTLEScreenRequest) -> ScenarioSimulation
                 tle_line1=sec.line1,
                 tle_line2=sec.line2,
                 orbital_regime="Custom SGP4",
+                intl_designator=sec.intl_designator,
+                inclination_deg=round(sec.inclination_deg, 4),
+                eccentricity=round(sec.eccentricity, 7),
+                orbital_period_min=sec.orbital_period_min,
+                apogee_km=sec.apogee_km,
+                perigee_km=sec.perigee_km,
             )
         )
         trajectories[oid] = sample_trajectory(sec_prop, t_start, duration_s, step_s=60.0)
@@ -1152,15 +1404,21 @@ def screen_custom_tle_request(req: CustomTLEScreenRequest) -> ScenarioSimulation
                 data_confidence="MISSING_UNCERTAINTY",
                 epoch_age_hours=age_h,
             )
+            tca_compact = hit.tca_utc.strftime("%Y%m%dT%H%M%SZ")
             raw_alerts.append(
                 {
-                    "alert_id": f"custom-{prim.norad_id}-{sec.norad_id}-{int(hit.tca_offset_s)}",
+                    "alert_id": f"custom-{prim.norad_id}-{sec.norad_id}-{tca_compact}",
+                    "alert_kind": "PUBLISHED_CONJUNCTION",
                     "primary_id": prim_id,
+                    "primary_name": prim.name,
+                    "primary_norad_id": prim.norad_id,
                     "secondary_id": oid,
+                    "secondary_norad_id": sec.norad_id,
                     "secondary_name": sec.name,
                     "secondary_type": "DEBRIS",
                     "source": "User Custom TLE Input (SGP4)",
                     "epoch_utc": sec.epoch_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "data_age_hours": round(age_h, 2),
                     "tca_utc": hit.tca_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "tca_offset_s": round(hit.tca_offset_s, 3),
                     "time_to_tca_hours": round(hit.tca_offset_s / 3600.0, 3),
@@ -1176,8 +1434,14 @@ def screen_custom_tle_request(req: CustomTLEScreenRequest) -> ScenarioSimulation
                     "adaptive_score": risk.adaptive_score,
                     "data_freshness_label": f"Custom TLE ({age_h:.1f} h offset)",
                     "data_confidence": "MISSING_UNCERTAINTY",
+                    "passed_filter_reason": (
+                        f"Passed user custom screening threshold (<= {req.screening_threshold_km:.1f} km): "
+                        f"miss {hit.min_separation_km:.3f} km at {hit.relative_speed_km_s:.2f} km/s."
+                    ),
                     "rank_drivers": risk.rank_drivers,
                     "crossing_geometry_note": None,
+                    "reported_damage": None,
+                    "reported_damage_source": None,
                     "primary_tca_eci_km": [round(float(x), 5) for x in hit.primary_eci_km],
                     "secondary_tca_eci_km": [round(float(x), 5) for x in hit.secondary_eci_km],
                     "primary_tca_vel_eci_km_s": [round(float(x), 6) for x in hit.primary_vel_eci_km_s],
@@ -1208,6 +1472,11 @@ def screen_custom_tle_request(req: CustomTLEScreenRequest) -> ScenarioSimulation
         ),
         duration_s=duration_s,
         primary_object_id=prim_id,
+        catalog_total_count=len(objects),
+        catalog_plotted_count=len(trajectories),
+        catalog_failed_count=0,
+        catalog_source_name="User Custom TLE Input (SGP4)",
+        catalog_fetch_utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         objects=objects,
         trajectories=trajectories,
         alerts=alerts,
@@ -1219,7 +1488,11 @@ def screen_custom_tle_request(req: CustomTLEScreenRequest) -> ScenarioSimulation
             criterion_summary="Ranked by Screening Priority.",
             options=[],
         ),
+        avoidance_by_alert={},
         variant_comparison=[],
+        variant_comparison_by_alert={},
+        health_feed_status="DISCONNECTED",
+        health_alerts=[],
         data_source_label="Online Custom SGP4 Screening",
         computed_at_utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
@@ -1227,7 +1500,7 @@ def screen_custom_tle_request(req: CustomTLEScreenRequest) -> ScenarioSimulation
 
 def export_offline_bundle() -> OfflineBundle:
     """Precompute all saved scenarios and tracking variants into a single versioned bundle."""
-    _, tle_attr = _load_public_tle_catalog()
+    _, tle_attr, _ = _load_public_tle_catalog()
     attribution = [
         {
             "component": "Orbital Catalog Data",

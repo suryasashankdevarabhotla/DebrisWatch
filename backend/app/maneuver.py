@@ -39,6 +39,28 @@ class CandidateBurnSpec:
     mission_impact_acceptable: bool
 
 
+def _explain_delta_v_rtn(dv_vec: np.ndarray, is_baseline: bool) -> str:
+    """Plain-language summary of whether the simulated delta-v speeds up, slows down, or changes direction."""
+    if is_baseline or float(np.linalg.norm(dv_vec)) < 1e-6:
+        return "No velocity change applied; maintains baseline trajectory."
+    r_ms, t_ms, n_ms = float(dv_vec[0]), float(dv_vec[1]), float(dv_vec[2])
+    parts: list[str] = []
+    if t_ms > 0.02:
+        parts.append(f"speeds up along-track (+{t_ms:.2f} m/s T, prograde phasing)")
+    elif t_ms < -0.02:
+        parts.append(f"slows down along-track ({t_ms:.2f} m/s T, retrograde phasing)")
+    if abs(r_ms) > 0.02:
+        direction = "outward" if r_ms > 0 else "inward"
+        parts.append(f"nudges radially {direction} ({r_ms:+.2f} m/s R)")
+    if abs(n_ms) > 0.02:
+        direction = "normal (+N)" if n_ms > 0 else "anti-normal (-N)"
+        parts.append(f"changes orbital plane direction {direction} ({n_ms:+.2f} m/s N)")
+    if not parts:
+        return "Minimal micro-impulse adjustment."
+    text = "; ".join(parts)
+    return text[0].upper() + text[1:] + "."
+
+
 def evaluate_avoidance_options(
     primary_id: str,
     primary_epoch_utc: datetime,
@@ -55,15 +77,22 @@ def evaluate_avoidance_options(
     duration_s: float,
     constraints: AvoidanceConstraints = AvoidanceConstraints(),
     is_fictional: bool = True,
+    target_tca_offset_s: float | None = None,
+    baseline_min_sep_km: float | None = None,
 ) -> AvoidanceAnalysis:
     """Compare No Action against simulated maneuver alternatives with full catalog re-screening."""
     window_end_utc = window_start_utc + timedelta(seconds=duration_s)
     target_meta = secondary_objects[target_secondary_id]
     target_prop: OrbitPropagator = target_meta["propagator"]
 
+    # Order baseline first so separation_delta_km and original TCA are known deterministically
+    ordered_specs = sorted(burn_specs, key=lambda s: (0 if s.is_baseline else 1))
+    orig_tca_off = target_tca_offset_s
+    orig_min_sep = baseline_min_sep_km
+
     evaluated: list[ManeuverOption] = []
 
-    for spec in burn_specs:
+    for spec in ordered_specs:
         dv_vec = np.asarray(spec.delta_v_rtn_m_s, dtype=np.float64)
         dv_mag = float(np.linalg.norm(dv_vec))
         burn_dt = (
@@ -83,14 +112,44 @@ def evaluate_avoidance_options(
             delta_v_rtn_m_s=dv_vec if not spec.is_baseline else None,
         )
 
-        # Primary target conjunction re-evaluation
-        post_ca = global_minimum_separation(
-            primary=prop,
-            secondary=target_prop,
-            window_start_utc=window_start_utc,
-            duration_s=duration_s,
-            coarse_step_s=20.0,
-        )
+        # Primary target conjunction re-evaluation (localize around target TCA if target object has multiple passes)
+        if target_tca_offset_s is not None:
+            local_lo = max(0.0, target_tca_offset_s - 1200.0)
+            local_hi = min(duration_s, target_tca_offset_s + 1200.0)
+            local_start = window_start_utc + timedelta(seconds=local_lo)
+            local_ca = global_minimum_separation(
+                primary=prop,
+                secondary=target_prop,
+                window_start_utc=local_start,
+                duration_s=max(60.0, local_hi - local_lo),
+                coarse_step_s=20.0,
+            )
+            # Re-express offset relative to window_start_utc
+            from .screening import CloseApproach
+            post_ca = CloseApproach(
+                tca_utc=local_ca.tca_utc,
+                tca_offset_s=(local_ca.tca_utc - window_start_utc).total_seconds(),
+                min_separation_km=local_ca.min_separation_km,
+                relative_speed_km_s=local_ca.relative_speed_km_s,
+                primary_eci_km=local_ca.primary_eci_km,
+                primary_vel_eci_km_s=local_ca.primary_vel_eci_km_s,
+                secondary_eci_km=local_ca.secondary_eci_km,
+                secondary_vel_eci_km_s=local_ca.secondary_vel_eci_km_s,
+            )
+        else:
+            post_ca = global_minimum_separation(
+                primary=prop,
+                secondary=target_prop,
+                window_start_utc=window_start_utc,
+                duration_s=duration_s,
+                coarse_step_s=20.0,
+            )
+
+        if spec.is_baseline:
+            if orig_tca_off is None:
+                orig_tca_off = post_ca.tca_offset_s
+            if orig_min_sep is None:
+                orig_min_sep = post_ca.min_separation_km
 
         # Rotate RTN covariance into ECI at post-TCA
         cov1_eci = (
@@ -230,6 +289,16 @@ def evaluate_avoidance_options(
             focus_tca_offset_s=post_ca.tca_offset_s,
         )
 
+        lead_time_s = (
+            round(float(orig_tca_off - spec.burn_offset_s), 2)
+            if (not spec.is_baseline and spec.burn_offset_s is not None and orig_tca_off is not None)
+            else None
+        )
+        sep_delta = round(
+            float(post_ca.min_separation_km - (orig_min_sep if orig_min_sep is not None else post_ca.min_separation_km)),
+            4,
+        )
+
         evaluated.append(
             ManeuverOption(
                 option_id=spec.option_id,
@@ -238,14 +307,17 @@ def evaluate_avoidance_options(
                 is_baseline=spec.is_baseline,
                 burn_offset_s=spec.burn_offset_s,
                 burn_utc=burn_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if burn_dt else None,
+                lead_time_before_tca_s=lead_time_s,
                 delta_v_rtn_m_s=[round(float(x), 4) for x in dv_vec],
                 delta_v_magnitude_m_s=round(dv_mag, 4),
+                delta_v_explanation=_explain_delta_v_rtn(dv_vec, spec.is_baseline),
                 fuel_proxy_pct=round((dv_mag / constraints.max_delta_v_m_s) * 100.0, 1),
                 mission_impact=spec.mission_impact,
                 mission_impact_acceptable=spec.mission_impact_acceptable,
                 post_tca_utc=post_ca.tca_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 post_tca_offset_s=round(post_ca.tca_offset_s, 3),
                 post_min_separation_km=round(post_ca.min_separation_km, 4),
+                separation_delta_km=sep_delta,
                 post_relative_speed_km_s=round(post_ca.relative_speed_km_s, 4),
                 post_pc=pc_eval.pc,
                 post_pc_status=pc_eval.pc_status,

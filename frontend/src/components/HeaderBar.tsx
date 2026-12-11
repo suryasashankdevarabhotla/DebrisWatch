@@ -21,11 +21,11 @@ interface HeaderBarProps {
   onOpenAttribution: () => void;
 }
 
-const REPLAY_BUTTONS: Array<{ id: string; label: string; variant: TrackingVariant }> = [
+const SCENARIO_BUTTONS: Array<{ id: string; label: string; variant: TrackingVariant }> = [
+  { id: "public-tle-catalog", label: "Explore Satellites", variant: "nominal" },
   { id: "replay-1-harmless-crossing", label: "1. Harmless Crossing", variant: "nominal" },
   { id: "replay-2-critical-conjunction", label: "2. Critical Conjunction", variant: "nominal" },
   { id: "replay-3-degraded-tracking", label: "3. Degraded Tracking", variant: "stale" },
-  { id: "public-tle-catalog", label: "Public TLE Catalog", variant: "nominal" },
 ];
 
 const VARIANTS: Array<{ id: TrackingVariant; label: string }> = [
@@ -66,20 +66,20 @@ export function HeaderBar({
   const originLabel =
     dataOrigin === "offline-snapshot" || !isOnline
       ? "Offline · Saved Simulation Snapshot"
-      : "Live Backend Simulation";
+      : "Live Backend · Snapshot Feed";
 
   return (
-    <header className="top-header">
+    <header className="glass-header top-header">
       <div className="brand-group">
         <img src="/icons/icon.svg" alt="" width={28} height={28} className="brand-logo" />
         <div>
           <h1 className="brand-title">DebrisWatch</h1>
-          <p className="brand-subtitle">Civilian Orbital Safety · Simulated Only</p>
+          <p className="brand-subtitle">Civilian Orbital Monitoring · Simulated Avoidance</p>
         </div>
       </div>
 
-      <nav className="replay-nav" aria-label="One-Click Replay Scenarios">
-        {REPLAY_BUTTONS.map((btn) => {
+      <nav className="replay-nav" aria-label="Orbital Monitoring Modes">
+        {SCENARIO_BUTTONS.map((btn) => {
           const active = activeScenarioId === btn.id;
           return (
             <button
@@ -113,12 +113,13 @@ export function HeaderBar({
         )}
 
         <label className="compact-select">
-          <span className="visually-hidden">3D Render Quality Preset</span>
+          <span className="visually-hidden">Render &amp; Glass Effects Mode</span>
           <select
             value={qualityPreset}
             onChange={(e) => onQualityChange(e.target.value as QualityPreset)}
             aria-label="Render quality"
           >
+            <option value="low-graphics">Quality: Low-Graphics (No Blur)</option>
             <option value="fast">Quality: Fast</option>
             <option value="balanced">Quality: Balanced</option>
             <option value="high">Quality: High</option>
@@ -142,7 +143,9 @@ export function HeaderBar({
           {offlineLabel}
         </span>
 
-        <span className={`status-badge ${dataOrigin === "offline-snapshot" || !isOnline ? "is-offline" : "is-live"}`}>
+        <span
+          className={`status-badge ${dataOrigin === "offline-snapshot" || !isOnline ? "is-offline" : "is-live"}`}
+        >
           {originLabel}
         </span>
 

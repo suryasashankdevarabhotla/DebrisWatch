@@ -30,7 +30,6 @@ export function interpolateVec3(
   const dt = points[i2].t_offset_s - points[i1].t_offset_s;
   const u = dt > 1e-9 ? (tOffsetS - points[i1].t_offset_s) / dt : 0;
 
-  // Catmull-Rom only when spacing is uniform; otherwise linear inside dense brackets
   const i0 = Math.max(0, i1 - 1);
   const i3 = Math.min(last, i2 + 1);
   const p0 = points[i0][key];
@@ -114,13 +113,51 @@ export function formatClockShort(baseUtcIso: string, offsetS: number): string {
   return new Date(ms).toISOString().slice(11, 19) + " UTC";
 }
 
-export function formatDurationSigned(deltaS: number): string {
-  const sign = deltaS < 0 ? "-" : "+";
-  const abs = Math.abs(Math.round(deltaS));
+export function formatLocalTimeWithTz(utcIso: string): string {
+  const ms = Date.parse(utcIso);
+  if (!Number.isFinite(ms)) return "Unknown local time";
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      timeZoneName: "short",
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toLocaleString();
+  }
+}
+
+export function formatDataAge(utcIso: string, referenceMs: number = Date.now()): string {
+  const ts = Date.parse(utcIso);
+  if (!Number.isFinite(ts)) return "Age unknown";
+  const diffH = Math.max(0, (referenceMs - ts) / 3600000);
+  if (diffH < 1) return `${Math.round(diffH * 60)} min old`;
+  if (diffH < 48) return `${diffH.toFixed(1)} h old`;
+  let days = Math.floor(diffH / 24);
+  let remH = Math.round(diffH % 24);
+  if (remH === 24) {
+    days += 1;
+    remH = 0;
+  }
+  return `${days} d ${remH} h old`;
+}
+
+export function formatDurationUnsigned(seconds: number): string {
+  const abs = Math.abs(Math.round(seconds));
   const h = Math.floor(abs / 3600);
   const m = Math.floor((abs % 3600) / 60);
   const s = abs % 60;
-  return `${sign}${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+export function formatDurationSigned(deltaS: number): string {
+  if (Math.abs(Math.round(deltaS)) === 0) return "00:00:00";
+  const sign = deltaS < 0 ? "-" : "+";
+  return `${sign}${formatDurationUnsigned(deltaS)}`;
 }
 
 export function detectWebGLSupport(): boolean {

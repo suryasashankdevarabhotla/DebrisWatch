@@ -5,11 +5,14 @@ from __future__ import annotations
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 
 TrackingVariant = Literal["nominal", "stale", "incomplete", "noisy"]
 ObjectType = Literal["CIVILIAN_SATELLITE", "PAYLOAD", "DEBRIS", "ROCKET BODY"]
 PcStatus = Literal["SIMULATED", "UNAVAILABLE"]
+AlertKind = Literal["PUBLISHED_CONJUNCTION", "SIMULATED_ENCOUNTER", "SAFE_CROSSING"]
+HealthFeedStatus = Literal["DISCONNECTED", "CONNECTED_TEST", "EMPTY"]
+HealthSeverity = Literal["AMBER", "RED"]
 RiskTier = Literal[
     "PROVEN_HIGH_RISK",
     "UNCERTAIN_REVIEW",
@@ -40,6 +43,17 @@ class CatalogObject(BaseModel):
     tle_line1: Optional[str] = None
     tle_line2: Optional[str] = None
     orbital_regime: str = "LEO"
+    intl_designator: Optional[str] = None
+    inclination_deg: Optional[float] = None
+    eccentricity: Optional[float] = None
+    orbital_period_min: Optional[float] = None
+    apogee_km: Optional[float] = None
+    perigee_km: Optional[float] = None
+    operator: Optional[str] = None
+    mission: Optional[str] = None
+    ownership: Optional[str] = None
+    reported_damage: Optional[str] = None
+    reported_damage_source: Optional[str] = None
 
 
 class TrajectoryPoint(BaseModel):
@@ -68,12 +82,17 @@ class SeparationSeriesPoint(BaseModel):
 
 class ConjunctionAlert(BaseModel):
     alert_id: str
+    alert_kind: AlertKind = "SIMULATED_ENCOUNTER"
     primary_id: str
+    primary_name: str = ""
+    primary_norad_id: Optional[int] = None
     secondary_id: str
+    secondary_norad_id: Optional[int] = None
     secondary_name: str
     secondary_type: ObjectType
     source: str
     epoch_utc: str
+    data_age_hours: float = 0.0
     tca_utc: str
     tca_offset_s: float
     time_to_tca_hours: float
@@ -89,8 +108,11 @@ class ConjunctionAlert(BaseModel):
     adaptive_score: float
     data_freshness_label: str
     data_confidence: DataConfidence
+    passed_filter_reason: str = ""
     rank_drivers: list[str]
     crossing_geometry_note: Optional[str] = None
+    reported_damage: Optional[str] = None
+    reported_damage_source: Optional[str] = None
     primary_tca_eci_km: list[float] = Field(min_length=3, max_length=3)
     secondary_tca_eci_km: list[float] = Field(min_length=3, max_length=3)
     primary_tca_vel_eci_km_s: list[float] = Field(min_length=3, max_length=3)
@@ -116,14 +138,17 @@ class ManeuverOption(BaseModel):
     is_baseline: bool = False
     burn_offset_s: Optional[float] = None
     burn_utc: Optional[str] = None
+    lead_time_before_tca_s: Optional[float] = None
     delta_v_rtn_m_s: list[float] = Field(min_length=3, max_length=3)
     delta_v_magnitude_m_s: float
+    delta_v_explanation: str = ""
     fuel_proxy_pct: float
     mission_impact: str
     mission_impact_acceptable: bool
     post_tca_utc: str
     post_tca_offset_s: float
     post_min_separation_km: float
+    separation_delta_km: float = 0.0
     post_relative_speed_km_s: float
     post_pc: Optional[float] = None
     post_pc_status: PcStatus
@@ -162,6 +187,58 @@ class VariantComparisonRow(BaseModel):
     change_explanation: str
 
 
+class TelemetryRecordInput(BaseModel):
+    object_id: str
+    norad_id: Optional[int] = None
+    satellite_name: str
+    parameter_name: str
+    measured_value: float
+    unit: str
+    permitted_min: Optional[float] = None
+    permitted_max: Optional[float] = None
+    observation_utc: str
+    expires_utc: str
+    source: str
+    operator_cause: Optional[str] = None
+    is_test_simulated: bool = True
+
+
+class SpacecraftHealthAlert(BaseModel):
+    health_alert_id: str
+    object_id: str
+    norad_id: Optional[int] = None
+    satellite_name: str
+    parameter_name: str
+    problem: str
+    measured_value: float
+    unit: str
+    permitted_min: Optional[float] = None
+    permitted_max: Optional[float] = None
+    permitted_range_label: str
+    severity: HealthSeverity
+    observation_utc: str
+    expires_utc: str
+    source: str
+    operator_cause: Optional[str] = None
+    cause_display: str
+    update_status: Literal["NEW", "MATERIAL_WORSENED"] = "NEW"
+    is_test_simulated: bool = True
+
+
+class HealthFeedEvaluationResult(BaseModel):
+    feed_status: HealthFeedStatus
+    active_alerts: list[SpacecraftHealthAlert] = Field(default_factory=list)
+    expired_count: int = 0
+    deduplicated_count: int = 0
+    status_message: str
+
+
+class HealthFeedEvalRequest(BaseModel):
+    evaluation_utc: str
+    feed_connected: bool = True
+    records: list[TelemetryRecordInput] = Field(default_factory=list)
+
+
 class ScenarioSummary(BaseModel):
     scenario_id: str
     replay_preset_number: Optional[int] = None
@@ -173,7 +250,7 @@ class ScenarioSummary(BaseModel):
 
 
 class ScenarioSimulationResult(BaseModel):
-    schema_version: Literal["1.0.0"] = SCHEMA_VERSION
+    schema_version: Literal["1.1.0"] = SCHEMA_VERSION
     scenario_id: str
     replay_preset_number: Optional[int] = None
     title: str
@@ -187,11 +264,20 @@ class ScenarioSimulationResult(BaseModel):
     default_clock_utc: str
     duration_s: float
     primary_object_id: str
+    catalog_total_count: int = 0
+    catalog_plotted_count: int = 0
+    catalog_failed_count: int = 0
+    catalog_source_name: str = ""
+    catalog_fetch_utc: str = ""
     objects: list[CatalogObject]
     trajectories: dict[str, list[TrajectoryPoint]]
     alerts: list[ConjunctionAlert]
     avoidance: AvoidanceAnalysis
+    avoidance_by_alert: dict[str, AvoidanceAnalysis] = Field(default_factory=dict)
     variant_comparison: list[VariantComparisonRow]
+    variant_comparison_by_alert: dict[str, list[VariantComparisonRow]] = Field(default_factory=dict)
+    health_feed_status: HealthFeedStatus = "DISCONNECTED"
+    health_alerts: list[SpacecraftHealthAlert] = Field(default_factory=list)
     data_source_label: str
     computed_at_utc: str
 
@@ -206,7 +292,7 @@ class CustomTLEScreenRequest(BaseModel):
 
 
 class OfflineBundle(BaseModel):
-    schema_version: Literal["1.0.0"] = SCHEMA_VERSION
+    schema_version: Literal["1.1.0"] = SCHEMA_VERSION
     generated_at_utc: str
     attribution: list[dict[str, str]]
     scenarios: list[ScenarioSummary]

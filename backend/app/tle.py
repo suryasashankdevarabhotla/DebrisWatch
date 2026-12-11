@@ -4,7 +4,36 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import math
 from sgp4.api import Satrec, jday
+
+MU_EARTH_KM3_S2 = 398600.4418
+RE_EARTH_KM = 6378.137
+# Official NORAD/USSPACECOM Alpha-5 leading characters (I and O intentionally omitted)
+ALPHA5_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+
+def decode_norad_id(raw: str) -> int:
+    """Decode standard 5-digit, 6-digit numeric, or USSPACECOM Alpha-5 NORAD IDs."""
+    token = raw.strip().upper()
+    if not token:
+        raise TLEValidationError("INVALID_CATNR", f"Empty NORAD catalog ID: {raw!r}", field="norad_id")
+    if token.isdigit():
+        return int(token)
+    if len(token) == 5 and token[0] in ALPHA5_CHARS and token[1:].isdigit():
+        prefix = 10 + ALPHA5_CHARS.index(token[0])
+        return prefix * 10000 + int(token[1:])
+    raise TLEValidationError("INVALID_CATNR", f"Non-numeric or invalid Alpha-5 NORAD ID: {raw!r}", field="norad_id")
+
+
+def format_intl_designator(raw_desig: str) -> str | None:
+    """Convert TLE columns 9..17 (e.g. '98067A  ') to standard COSPAR ID ('1998-067A')."""
+    token = raw_desig.strip()
+    if len(token) < 5 or not token[:2].isdigit():
+        return None
+    yy = int(token[:2])
+    year = 1900 + yy if yy >= 57 else 2000 + yy
+    return f"{year}-{token[2:]}"
 
 
 SGP4_ERROR_MESSAGES: dict[int, str] = {
@@ -41,6 +70,8 @@ class SGP4PropagationError(RuntimeError):
 class ParsedTLE:
     name: str
     norad_id: int
+    norad_raw: str
+    intl_designator: str | None
     classification: str
     line1: str
     line2: str
@@ -51,6 +82,10 @@ class ParsedTLE:
     argp_deg: float
     mean_anomaly_deg: float
     mean_motion_rev_day: float
+    orbital_period_min: float
+    semi_major_axis_km: float
+    apogee_km: float
+    perigee_km: float
     bstar: float
     satrec: Satrec
 
@@ -110,9 +145,8 @@ def validate_and_parse_tle(line1: str, line2: str, name: str = "UNKNOWN") -> Par
 
     cat1_raw = l1[2:7].strip()
     cat2_raw = l2[2:7].strip()
-    if not (cat1_raw.isdigit() and cat2_raw.isdigit()):
-        raise TLEValidationError("INVALID_CATNR", f"Non-numeric NORAD catalog ID: {cat1_raw!r} / {cat2_raw!r}", field="norad_id")
-    cat1, cat2 = int(cat1_raw), int(cat2_raw)
+    cat1 = decode_norad_id(cat1_raw)
+    cat2 = decode_norad_id(cat2_raw)
     if cat1 != cat2:
         raise TLEValidationError("CATNR_MISMATCH", f"Line 1 catalog ID ({cat1}) != Line 2 catalog ID ({cat2})", field="norad_id")
 
@@ -120,6 +154,7 @@ def validate_and_parse_tle(line1: str, line2: str, name: str = "UNKNOWN") -> Par
     if classification not in ("U", "C", "S"):
         raise TLEValidationError("INVALID_CLASSIFICATION", f"Invalid classification {classification!r}", line_number=1, field="classification")
 
+    intl_designator = format_intl_designator(l1[9:17])
     epoch_utc = _parse_tle_epoch(l1[18:32].strip())
 
     try:
@@ -143,9 +178,17 @@ def validate_and_parse_tle(line1: str, line2: str, name: str = "UNKNOWN") -> Par
     if getattr(sat, "error", 0) != 0:
         raise TLEValidationError("SGP4_INIT_ERROR", f"SGP4 init error code {sat.error}", field="satrec")
 
+    period_min = 1440.0 / mm
+    n_rad_s = (mm * 2.0 * math.pi) / 86400.0
+    sma_km = (MU_EARTH_KM3_S2 / (n_rad_s * n_rad_s)) ** (1.0 / 3.0)
+    apogee_km = sma_km * (1.0 + ecc) - RE_EARTH_KM
+    perigee_km = sma_km * (1.0 - ecc) - RE_EARTH_KM
+
     return ParsedTLE(
         name=clean_name,
         norad_id=cat1,
+        norad_raw=cat1_raw,
+        intl_designator=intl_designator,
         classification=classification,
         line1=l1,
         line2=l2,
@@ -156,6 +199,10 @@ def validate_and_parse_tle(line1: str, line2: str, name: str = "UNKNOWN") -> Par
         argp_deg=argp,
         mean_anomaly_deg=ma,
         mean_motion_rev_day=mm,
+        orbital_period_min=round(period_min, 3),
+        semi_major_axis_km=round(sma_km, 3),
+        apogee_km=round(apogee_km, 3),
+        perigee_km=round(perigee_km, 3),
         bstar=float(sat.bstar),
         satrec=sat,
     )

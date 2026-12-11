@@ -2,6 +2,20 @@
 const CACHE_NAME = "__DEBRISWATCH_CACHE_VERSION__";
 const PRECACHE_URLS = __DEBRISWATCH_PRECACHE_URLS__;
 
+async function fetchWithRetry(url) {
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const resp = await fetch(url, { cache: "no-cache" });
+      if (resp.ok) return resp;
+      lastErr = new Error(`Failed to precache ${url}: ${resp.status}`);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
@@ -10,16 +24,12 @@ self.addEventListener("install", (event) => {
         ? PRECACHE_URLS
         : ["/", "/index.html", "/manifest.webmanifest", "/data/offline-bundle.v1.json"];
 
-      // Precache in controlled batches so mobile connections never drop concurrent fetches
       const batchSize = 16;
       for (let i = 0; i < urls.length; i += batchSize) {
         const batch = urls.slice(i, i + batchSize);
         await Promise.all(
           batch.map(async (url) => {
-            const resp = await fetch(url, { cache: "no-cache" });
-            if (!resp.ok) {
-              throw new Error(`Failed to precache ${url}: ${resp.status}`);
-            }
+            const resp = await fetchWithRetry(url);
             await cache.put(url, resp);
           })
         );
@@ -48,14 +58,25 @@ self.addEventListener("message", (event) => {
     event.waitUntil(
       (async () => {
         const cache = await caches.open(CACHE_NAME);
-        const required = [
-          "/index.html",
-          "/data/offline-bundle.v1.json",
-          "/cesium/Assets/Textures/NaturalEarthII/tilemapresource.xml",
-        ];
-        const checks = await Promise.all(required.map((u) => cache.match(u)));
-        const ready = checks.every(Boolean);
-        event.source?.postMessage({ type: "OFFLINE_STATUS", ready, cacheName: CACHE_NAME });
+        const urls = Array.isArray(PRECACHE_URLS) && PRECACHE_URLS.length > 0
+          ? PRECACHE_URLS
+          : ["/", "/index.html", "/manifest.webmanifest", "/data/offline-bundle.v1.json"];
+        const checks = await Promise.all(urls.map((u) => cache.match(u)));
+        const missing = urls.filter((_, idx) => !checks[idx]);
+        const ready = missing.length === 0 && urls.length > 0;
+        const reply = {
+          type: "OFFLINE_STATUS",
+          ready,
+          cachedCount: checks.filter(Boolean).length,
+          totalCount: urls.length,
+          missingCount: missing.length,
+          cacheName: CACHE_NAME,
+        };
+        if (event.ports && event.ports[0]) {
+          event.ports[0].postMessage(reply);
+        } else {
+          event.source?.postMessage(reply);
+        }
       })()
     );
   }
@@ -96,7 +117,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static app shell, Cesium assets, textures, and offline JSON bundle: CacheFirst
+  // Static app shell, Web Worker, Cesium assets, textures, and offline JSON bundle: CacheFirst
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_NAME);

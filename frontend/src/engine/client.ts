@@ -1,6 +1,8 @@
 import {
   SCHEMA_VERSION,
   type CustomTLEScreenRequest,
+  type HealthFeedEvalRequest,
+  type HealthFeedEvaluationResult,
   type OfflineBundle,
   type ScenarioSimulationResult,
   type TrackingVariant,
@@ -63,7 +65,7 @@ export async function loadScenarioSimulation(
   // Try live FastAPI backend first when browser is online, falling back seamlessly to offline bundle
   if (typeof navigator === "undefined" || navigator.onLine) {
     const apiAbort = new AbortController();
-    const timeoutId = setTimeout(() => apiAbort.abort(), 2000);
+    const timeoutId = setTimeout(() => apiAbort.abort(), 6000);
     const onExternalAbort = () => apiAbort.abort();
     signal?.addEventListener("abort", onExternalAbort, { once: true });
 
@@ -85,7 +87,6 @@ export async function loadScenarioSimulation(
       if (signal?.aborted) {
         throw err;
       }
-      // Backend unreachable or stopped -> fall back cleanly to offline saved snapshot
     } finally {
       signal?.removeEventListener("abort", onExternalAbort);
     }
@@ -130,19 +131,57 @@ export async function runCustomTLEScreening(
   return (await resp.json()) as ScenarioSimulationResult;
 }
 
+export async function evaluateHealthFeedRemote(
+  payload: HealthFeedEvalRequest
+): Promise<HealthFeedEvaluationResult> {
+  const resp = await fetch("/api/v1/health-feed/evaluate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    throw new Error(`Health telemetry evaluation failed (${resp.status})`);
+  }
+  return (await resp.json()) as HealthFeedEvaluationResult;
+}
+
 export async function checkOfflineCacheReady(): Promise<boolean> {
   if (typeof window === "undefined" || !("caches" in window)) return false;
   try {
+    // Ask active Service Worker to verify EVERY precache entry (chunks, worker, Cesium tiles, offline bundle)
+    if (navigator.serviceWorker?.controller) {
+      const controller = navigator.serviceWorker.controller;
+      const verified = await new Promise<boolean>((resolve) => {
+        const channel = new MessageChannel();
+        const timer = setTimeout(() => resolve(false), 3000);
+        channel.port1.onmessage = (event) => {
+          clearTimeout(timer);
+          resolve(Boolean(event.data?.ready));
+        };
+        controller.postMessage({ type: "VERIFY_OFFLINE_READY" }, [channel.port2]);
+      });
+      if (verified) return true;
+    }
+
     const cacheNames = await caches.keys();
     const dwCaches = cacheNames.filter((name) => name.startsWith("debriswatch-"));
     for (const name of dwCaches) {
       const cache = await caches.open(name);
-      const [html, bundle, tms] = await Promise.all([
-        cache.match("/index.html"),
-        cache.match("/data/offline-bundle.v1.json"),
-        cache.match("/cesium/Assets/Textures/NaturalEarthII/tilemapresource.xml"),
-      ]);
-      if (html && bundle && tms) return true;
+      const requiredUrls = [
+        "/",
+        "/index.html",
+        "/manifest.webmanifest",
+        "/icons/icon-192.png",
+        "/data/offline-bundle.v1.json",
+        "/cesium/Assets/Textures/NaturalEarthII/tilemapresource.xml",
+      ];
+      // Also verify every active module script & stylesheet on the current document is cached
+      document.querySelectorAll('script[src], link[rel="stylesheet"][href], link[rel="modulepreload"][href]').forEach((el) => {
+        const src = el.getAttribute("src") || el.getAttribute("href");
+        if (src && src.startsWith("/")) requiredUrls.push(src);
+      });
+      const checks = await Promise.all(requiredUrls.map((u) => cache.match(u)));
+      if (checks.every(Boolean)) return true;
     }
     return false;
   } catch {
@@ -165,11 +204,7 @@ export function registerOfflineServiceWorker(
 
   const verifyAndUpdate = async () => {
     const ready = await checkOfflineCacheReady();
-    if (ready) {
-      safeSet("ready");
-    } else {
-      safeSet("preparing");
-    }
+    safeSet(ready ? "ready" : "preparing");
   };
 
   safeSet("preparing");

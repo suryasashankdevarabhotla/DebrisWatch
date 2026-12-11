@@ -1,4 +1,4 @@
-import { formatClockShort, formatDurationSigned } from "../engine/math";
+import { formatClockShort, formatDurationUnsigned } from "../engine/math";
 import type { ViewMode } from "./GlobeView";
 
 interface PlaybackBarProps {
@@ -39,9 +39,21 @@ export function PlaybackBar({
   onViewModeChange,
 }: PlaybackBarProps) {
   const deltaToTca = tcaOffsetS !== null ? clockOffsetS - tcaOffsetS : null;
+  const roundedDelta = deltaToTca !== null ? Math.round(deltaToTca) : null;
+
+  let tcaBadgeText = "";
+  if (deltaToTca !== null && roundedDelta !== null) {
+    if (roundedDelta === 0) {
+      tcaBadgeText = "At closest approach · 00:00:00";
+    } else if (roundedDelta < 0) {
+      tcaBadgeText = `Until TCA · -${formatDurationUnsigned(Math.abs(deltaToTca))}`;
+    } else {
+      tcaBadgeText = `Time since closest approach · +${formatDurationUnsigned(deltaToTca)}`;
+    }
+  }
 
   return (
-    <section className="playback-bar" aria-label="Simulation Clock and View Controls">
+    <section className="glass-panel playback-bar" aria-label="Simulation Clock and View Controls">
       <div className="playback-row-top">
         <div className="playback-buttons">
           <button
@@ -91,9 +103,7 @@ export function PlaybackBar({
 
         <div className="clock-readout" aria-live="off">
           <span className="clock-utc">{formatClockShort(windowStartUtc, clockOffsetS)}</span>
-          {deltaToTca !== null && (
-            <span className="clock-tca">TCA {formatDurationSigned(deltaToTca)}</span>
-          )}
+          {tcaBadgeText && <span className="clock-tca">{tcaBadgeText}</span>}
         </div>
 
         <div className="playback-actions">
@@ -111,7 +121,7 @@ export function PlaybackBar({
             </button>
           )}
           <button type="button" className="btn-ghost" onClick={onResetDemo}>
-            Reset demo
+            Reset
           </button>
         </div>
       </div>

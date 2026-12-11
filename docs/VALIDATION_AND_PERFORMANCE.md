@@ -7,7 +7,7 @@ This report records only directly observed test outcomes, reference comparisons,
 ## 1. Scientific & Functional Validation (Backend `pytest`)
 
 Command executed: `.\.venv\Scripts\python.exe -m pytest backend\tests -v`
-Result: **32 passed, 0 failed** (`31.38 s`).
+Result: **36 passed, 0 failed** (`78.28 s`, schema `1.1.0`).
 
 ### Summary of Verified Reference & Edge Cases
 
@@ -30,20 +30,24 @@ Result: **32 passed, 0 failed** (`31.38 s`).
      - Missing covariance or missing hard-body radius strictly returns `pc = None` and `"Pc unavailable"`.
      - Enlarging covariance at fixed miss distance confirmed **probability dilution** (`Pc` drops rather than rising artificially).
 
-3. **Challenge C — Adaptive Risk Ranking vs. Distance-Only Baseline** (`test_ranking.py`):
-   - In Replay 2 (`Nominal`), `DEBRIS-BETA` (`1.0981 km`, `Simulated Pc: 4.69e-06`, TCA `+1.15 h`) ranks **#2** adaptively (`Distance Baseline #3`), outranking `DEBRIS-GAMMA` (`1.0562 km`, `Simulated Pc: 7.98e-22`, TCA `+5.45 h`, `Distance Baseline #2`).
+3. **Challenge C — Adaptive Risk Ranking vs. Distance-Only Baseline** (`test_ranking.py`, `test_v2_features.py`):
+   - In Replay 2 (`Nominal`), `DEBRIS-BETA` pass 2 (`1.1195 km`, `Simulated Pc: 4.00e-06`, TCA `+1.15 h`) ranks **#2** adaptively (`Distance Baseline #3`), outranking `DEBRIS-GAMMA` (`1.0562 km`, `Simulated Pc: 7.98e-22`, TCA `+5.45 h`, `Distance Baseline #2`), while earlier pass 1 (`14.8253 km`, `06:21:13Z`) carries a distinct `alert_id` and baseline-only screening status.
    - `PROVEN_HIGH_RISK` (`DEBRIS-ALPHA`, `Simulated Pc: 1.35e-03`) is explicitly separated from `UNCERTAIN_REVIEW` (`Stale` and `Incomplete`) and `Pc unavailable` `Screening Priority` events.
 
-4. **Challenge D — Simulated Avoidance** (`test_maneuver.py`):
-   - Primary spacecraft propagates with `DOP853` $J_2$+Drag without editing any TLE (`tle_line1` / `tle_line2` remain `None`).
-   - **Nominal Replay 2**:
+4. **Challenge D — Simulated Avoidance** (`test_maneuver.py`, `test_v2_features.py`):
+   - Primary spacecraft propagates with `DOP853` $J_2$+Drag without editing any TLE (`tle_line1` / `tle_line2` remain `None`), bound strictly per encounter via `avoidance_by_alert`.
+   - **Nominal Replay 2 — `DEBRIS-ALPHA`**:
      - `No Action`: `0.0958 km`, `Simulated Pc: 1.35e-03`, `1.26σ` -> **Rejected**.
      - `Option A (0.36 m/s Early Prograde)`: `7.1652 km`, `Simulated Pc: 1.88e-245`, `33.42σ` -> **Recommended** (lowest $\Delta v$ qualifying).
      - `Option B (0.922 m/s Radial + Normal)`: `1.6336 km`, `Simulated Pc: 7.68e-27`, `10.44σ` -> **Qualifies**.
      - `Option C (0.65 m/s Retrograde)`: Clears primary (`12.388 km`) but secondary re-screening flags `0.271 km` close approach with `DEBRIS-DELTA` -> **Rejected**.
      - `Option D (1.85 m/s High-Impulse)`: Exceeds `1.50 m/s` propellant budget & violates payload constraint -> **Rejected**.
+   - **Nominal Replay 2 — `DEBRIS-BETA` Pass 2 (`07:09:00Z`)**: Evaluates its own `beta_prograde_1` recommendation inside `avoidance_by_alert` so Beta never displays Alpha's maneuver; `DEBRIS-BETA` Pass 1 (`06:21:13Z`) reports `supported = False` (no uncalculated burn substituted).
 
-5. **Challenge E — Robustness Variants** (`test_robustness.py`):
+5. **Challenge E & v2 Regressions — Robustness, 6-Digit Alpha-5 IDs & Health Telemetry** (`test_robustness.py`, `test_v2_features.py`):
+   - **Alpha-5 & COSPAR**: `A0001 -> 100001`, `B1234 -> 111234`, `26042B -> 2026-042B`, plus orbital period bounds validated.
+   - **Full Public Catalog (`public-tle-catalog`)**: Plots all `32/32` CelesTrak objects (`failed_count = 0`, `health_feed_status = DISCONNECTED`) and verifies multi-pass SGP4 pairs produce distinct `alert_id` and `tca_utc` records over 24 h.
+   - **Spacecraft Health Telemetry**: Disconnected feed reports `"Health data unavailable"`; repeat out-of-range measurements deduplicate (`deduplicated_count = 1`), default omitted causes to `"Cause under investigation"`, and drop expired records once `eval_dt >= expires_utc`.
    - **Stale (42 h epoch + drag drift)**: `DEBRIS-ALPHA` shifts to `1.5669 km`, `Simulated Pc` dilutes to `1.97e-05` (`UNCERTAIN_REVIEW`), `Option A` drops to `1.77σ` (`< 2.5σ` required -> **Rejected**), and recommendation deterministically switches to **`Option B (0.922 m/s, 3.158 km, 2.98σ)`**.
    - **Incomplete**: Covariance stays `None`, `Simulated Pc` reports `"Pc unavailable"`, and automated burn recommendation is held (`recommended_option_id = None`).
    - **Noisy (`seed = 2027042`)**: Deterministic across repeated runs; visibly shifts miss distances, `Pc`, alert order (`DEBRIS-GAMMA #1`, `DEBRIS-BETA #2`, `DEBRIS-ALPHA #3`), and flips `Option B` to rejected (`0.585 km`).
@@ -53,25 +57,26 @@ Result: **32 passed, 0 failed** (`31.38 s`).
 ## 2. Frontend Unit & Browser E2E / Performance Measurements
 
 ### Frontend Unit Tests (`cd frontend && npm.cmd test`)
-- `tests/math.test.ts` (3 tests) + `tests/client.test.ts` (1 test): **4 passed, 0 failed**.
+- `tests/math.test.ts` (3 tests) + `tests/client.test.ts` (1 test) + `tests/v2.test.ts` (4 tests): **8 passed, 0 failed** (`2.47 s`).
 
 ### Production Build (`npm.cmd run build`)
-- `dist/index.html`: `1.04 kB` (gzip `0.54 kB`)
-- `dist/assets/index-*.css`: `39.78 kB` (gzip `9.18 kB`)
-- `dist/assets/index-*.js`: `279.99 kB` (gzip `87.69 kB`)
-- `dist/assets/cesium-*.js`: `4,264.00 kB` (gzip `1,146.07 kB`)
-- Service worker precache manifest (`dist/sw.js`): **353 entries** (including app shell, icons, Natural Earth II tiles, Cesium assets/workers, and `offline-bundle.v1.json` at `7,170.8 KB`).
+- `dist/index.html`: `1.04 kB` (gzip `0.55 kB`)
+- `dist/assets/orbitWorker-*.js`: `23.91 kB` (ES module Web Worker with `satellite.js`)
+- `dist/assets/index-*.css`: `49.09 kB` (gzip `10.93 kB`)
+- `dist/assets/index-*.js`: `308.76 kB` + `343.45 kB` (gzip `111.28 kB` for lazy chunk)
+- `dist/assets/cesium-*.js`: `4,258.27 kB` (gzip `1,144.08 kB`)
+- Service worker precache manifest (`dist/sw.js`): **355 entries** (`debriswatch-v1-a88942852a1f`, including app shell, icons, Natural Earth II tiles, Cesium assets/workers, and `offline-bundle.v1.json` at `12,836.9 KB`, schema `1.1.0`).
 
-### Real Chrome E2E, Performance & Offline Measurements (`scripts/perf_e2e_verify.mjs`)
+### Real Chrome E2E, Performance & Offline Measurements (`scripts/perf_e2e_verify.mjs`, `2026-12-11T05:48:35Z`)
 
 | Test Environment | Browser / Build | Resolution & Catalog Size | Quality Mode | Measured Result | Target Comparison |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Windows Desktop (3D WebGL)** | Chrome `158.0.8127.89` | `1440x900` · 9–30 objects | `Balanced` | **`58.0 FPS`** (`174` frames / `3000 ms`) | Exceeds 30 FPS target |
-| **Cached Scenario Switches** | Chrome `158.0.8127.89` | `1440x900` | `Balanced` | **`106 ms`** (Replay 3), **`116 ms`** (Replay 2), **`168 ms`** (Public TLE 30-obj) | Well under `< 1000 ms` target |
-| **Emulated Android Phone (Portrait & Landscape)** | Chrome `158.0.8127.89` (DevTools mobile emulation, `hasTouch=true`) | `412x915` / `915x412` | `Fast` (auto-selected) | **`55.0 FPS`** (`166` frames / `3017 ms`), `44 px` touch targets, `0` horizontal overflow | Exceeds 30 FPS target *(emulated)* |
-| **2D Fallback (`?mode=2d`)** | Chrome `158.0.8127.89` | `1440x900` | N/A (2D Canvas) | Rendered Natural Earth II map, day/night terminator, clickable markers | Verified |
-| **Offline Smoke Test** | Chrome `158.0.8127.89` (`setOffline=true`, FastAPI stopped) | `1440x900` | `Balanced` | App loaded from SW Cache Storage, displayed `Offline · Saved Simulation Snapshot`, all 4 scenarios & variants ran cleanly | Verified |
+| **Windows Desktop (3D WebGL)** | Chrome `158.0.8127.108` | `1440x900` · `32/32` plotted objects | `Balanced` | **`37.5 FPS`** (`95` frames / `2533 ms`), `catalogLoadMs: 9404`, `0` horizontal overflow, `low-graphics` blur-off verified | Exceeds 30 FPS target |
+| **Emulated Android Phone (Portrait & Landscape)** | Chrome `158.0.8127.108` (DevTools mobile emulation, `hasTouch=true`) | `412x915` / `915x412` | `Fast` (auto-selected) | **`57.6 FPS`** (`144` frames / `2500 ms`), `44 px` touch targets, `398 px` visible globe, `0` horizontal overflow (`Summary`, `Orbit`, `Alerts (29)` tabs) | Exceeds 30 FPS target *(emulated)* |
+| **2D Fallback (`?mode=2d`)** | Chrome `158.0.8127.108` | `1440x900` | N/A (2D Canvas) | `2D Fallback Mode` badge, `Plotted: 32/32`, `SENTINEL-2B` search & pinned card verified | Verified |
+| **Critical 8/8 Interactive Workflows** | Chrome `158.0.8127.108` | `1440x900` & `412x915` | `Balanced` / `Fast` | First-screen onboarding, `ISS (ZARYA)` (`25544`) card, `Previous view` & dismiss, two-pass pair (`01:52:38Z` vs `06:15:20Z`), health dedup/unknown cause/expiry, Beta vs Alpha burn isolation & TCA `00:00:00` -> `Time since closest approach`, INR `₹2,300` calculator + negative rejection, Custom TLE -> `Reset` restore (`errors: []`) | `8/8` passed |
+| **Offline Smoke Test** | Chrome `158.0.8127.108` (`setOffline=true`, FastAPI stopped) | `1440x900` | `Balanced` | `Offline demo ready` observed; reloaded offline, `Saved simulation` label shown, `ISS (ZARYA)` search and all replays worked (`errors: []`) | Verified |
 
 ### Unverified / Scope Notes
-- **Physical Android Hardware & Live HTTPS Install Flow**: Mobile verification ran under Chrome headless mobile touch emulation (`412x915` and `915x412`), not on a physical Android phone or physical Microsoft Edge install prompt; live HTTPS deployment must be hosted on TLS to trigger production `beforeinstallprompt` on mobile devices.
-- **Custom TLE Live Screening**: Tested via FastAPI `TestClient` (`422` on malformed checksum, `200` on valid SGP4 catalog); offline mode intentionally disables custom TLE submission because it requires a live backend.
+- **Physical Android Hardware & Live HTTPS Install Flow**: Mobile verification ran under Chrome headless mobile touch emulation (`412x915` and `915x412`), not on a physical Android phone or physical Microsoft Edge install prompt; live HTTPS hosting is needed for browser `beforeinstallprompt` installation on mobile devices.
+- **Custom TLE Live Screening**: Verified in both FastAPI `TestClient` (`422` on malformed checksum, `200` on valid SGP4 catalog) and desktop Chrome E2E (`Custom TLE -> Run Online SGP4 Screen -> Reset`); offline mode intentionally requires a live local FastAPI server for new custom TLE uploads.

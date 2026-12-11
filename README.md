@@ -58,7 +58,7 @@ DebrisWatch is an installable, offline-capable civilian orbital-traffic and coll
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 
-# Run all 32 scientific, validation, and API tests
+# Run all 36 scientific, validation, health telemetry, and API tests
 .\.venv\Scripts\python.exe -m pytest backend\tests -v
 
 # Optional: refresh the precomputed offline snapshot bundle from the validated engine
@@ -115,7 +115,7 @@ Start-Process "http://127.0.0.1:4173"
 - `Left` / `Right` Arrow: Scrub `-60 s` / `+60 s` (`Shift` + Arrow: `±10 s`)
 - `J`: Jump to closest approach (TCA)
 - `V`: Toggle Globe / Encounter view
-- `R`: Reset demo to default Replay 2 Nominal
+- `R`: Reset view / restore active baseline or replay after Custom TLE screening
 
 ---
 
@@ -129,6 +129,7 @@ node scripts\perf_e2e_verify.mjs
 
 ## Documentation Index
 
+- [60-Second Judge Demonstration Script](docs/JUDGE_DEMO_60SEC.md)
 - [Architecture & Mermaid Diagram](docs/ARCHITECTURE.md)
 - [Validation & Performance Report](docs/VALIDATION_AND_PERFORMANCE.md)
 - [Brief → Feature → Evidence Checklist](docs/SUBMISSION_CHECKLIST.md)

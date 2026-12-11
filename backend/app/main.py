@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
+from .health import evaluate_health_telemetry
 from .robustness import NOISY_DEFAULT_SEED
 from .scenarios import (
     SCENARIO_CATALOG,
@@ -15,12 +19,25 @@ from .scenarios import (
 from .schemas import (
     SCHEMA_VERSION,
     CustomTLEScreenRequest,
+    HealthFeedEvalRequest,
+    HealthFeedEvaluationResult,
     OfflineBundle,
     ScenarioSimulationResult,
     ScenarioSummary,
     TrackingVariant,
 )
 from .tle import SGP4PropagationError, TLEValidationError
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Warm default catalog in background after socket bind so /health answers immediately."""
+    task = asyncio.create_task(asyncio.to_thread(simulate_scenario, "public-tle-catalog", "nominal"))
+    try:
+        yield
+    finally:
+        if not task.done():
+            task.cancel()
+
 
 app = FastAPI(
     title="DebrisWatch Orbital Safety API",
@@ -29,6 +46,7 @@ app = FastAPI(
         "Civilian orbital-safety simulation API (SGP4 + DOP853 J2/Drag + 2D B-plane Pc + "
         "simulated RTN avoidance). All avoidance actions are simulated; never connects to real spacecraft."
     ),
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -92,3 +110,18 @@ def post_custom_tle_screen(payload: CustomTLEScreenRequest) -> ScenarioSimulatio
             status_code=422,
             detail={"code": f"SGP4_ERR_{exc.error_code}", "message": str(exc)},
         ) from exc
+
+
+@app.post("/api/v1/health-feed/evaluate", response_model=HealthFeedEvaluationResult)
+def post_evaluate_health_feed(payload: HealthFeedEvalRequest) -> HealthFeedEvaluationResult:
+    try:
+        eval_dt = datetime.fromisoformat(payload.evaluation_utc.replace("Z", "+00:00")).astimezone(
+            timezone.utc
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid evaluation_utc: {exc}") from exc
+    return evaluate_health_telemetry(
+        records=payload.records,
+        evaluation_utc=eval_dt,
+        feed_connected=payload.feed_connected,
+    )

@@ -158,7 +158,8 @@ export function Dialogs({
               <strong>Orbital Elements:</strong> CelesTrak GP Public TLE Snapshot (https://celestrak.org), fetched 2026-12-06 UTC.
             </li>
             <li>
-              <strong>SGP4 Propagation:</strong> <code>python-sgp4</code> (Brandon Rhodes, MIT License) + DOP853 numerical J2/Drag integrator (SciPy).
+              <strong>SGP4 Propagation:</strong> <code>python-sgp4</code> (Brandon Rhodes, MIT License),{" "}
+              <code>satellite.js</code> (MIT License, Web Worker off-thread evaluation), and DOP853 numerical J2/Drag integrator (SciPy).
             </li>
             <li>
               <strong>Collision Probability:</strong> 2D Encounter B-Plane integral (Foster 1992 / Alfano 2005) labeled <em>Simulated Pc</em>; public TLE events strictly show <em>Pc unavailable</em>.

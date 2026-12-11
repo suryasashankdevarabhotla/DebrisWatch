@@ -17,7 +17,11 @@ export default defineConfig({
   define: {
     CESIUM_BASE_URL: JSON.stringify("/cesium/"),
   },
+  worker: {
+    format: "es",
+  },
   build: {
+    target: "esnext",
     chunkSizeWarningLimit: 5000,
     rollupOptions: {
       output: {
