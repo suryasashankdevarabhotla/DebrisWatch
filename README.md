@@ -45,6 +45,12 @@ DebrisWatch is an installable, offline-capable civilian orbital-traffic and coll
 - Windows 10/11 with **Python 3.12+** and **Node.js 20+** (`npm.cmd`)
 - Google Chrome or Microsoft Edge
 
+### Configuration (Zero API Keys or Database Setup Required)
+- **API Keys / Tokens:** None required. Zero `.env` file is needed. DebrisWatch uses unauthenticated CelesTrak snapshots in [`backend/data/`](backend/data/) and bundles **Natural Earth II** imagery + CesiumJS WebGL workers locally from `node_modules/cesium` during build/dev (`CESIUM_BASE_URL="/cesium/"` in [`frontend/vite.config.ts`](frontend/vite.config.ts)).
+- **Database:** None required. Scenarios, TLE snapshots, and precomputed offline snapshots are stored in versioned files (`backend/data/` and `frontend/public/data/offline-bundle.v1.json`).
+- **Android Packaging:** Delivered as an installable, touch-adapted **PWA** (`frontend/public/manifest.webmanifest`, `frontend/public/sw.js`, icons in `frontend/public/icons/`); no separate Gradle/Android Studio project is required.
+- **Port & Proxy Wiring:** FastAPI listens on `http://127.0.0.1:8000`, and [`frontend/vite.config.ts`](frontend/vite.config.ts) proxies `/api/*` to `http://127.0.0.1:8000` for both Vite preview (`4173`) and Vite dev (`5173`).
+
 ### 1. Backend Setup & Tests
 
 ```powershell
@@ -55,7 +61,7 @@ python -m venv .venv
 # Run all 32 scientific, validation, and API tests
 .\.venv\Scripts\python.exe -m pytest backend\tests -v
 
-# Regenerate the static offline snapshot bundle from the validated engine
+# Optional: refresh the precomputed offline snapshot bundle from the validated engine
 .\.venv\Scripts\python.exe scripts\generate_offline_bundle.py
 ```
 
@@ -83,8 +89,13 @@ Open two PowerShell terminals in the repository root:
 cd frontend
 .\node_modules\.bin\vite.cmd preview --host 127.0.0.1 --port 4173 --strictPort
 ```
+*(Or for Vite hot-reload development without service-worker precaching: `npm.cmd run dev` on `http://127.0.0.1:5173`.)*
 
-Open **`http://127.0.0.1:4173`** in Microsoft Edge or Google Chrome.
+**Open DebrisWatch locally:**
+```powershell
+Start-Process "http://127.0.0.1:4173"
+```
+(Or open `http://127.0.0.1:4173` in Microsoft Edge or Google Chrome; use `http://127.0.0.1:4173/?mode=2d` for 2D fallback mode and `http://127.0.0.1:8000/docs` for the FastAPI OpenAPI explorer.)
 
 ---
 
