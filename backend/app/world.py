@@ -1,0 +1,118 @@
+"""Public catalogue and published conjunction screening data for the world globe."""
+import csv
+from datetime import datetime, timezone
+import io
+import json
+import math
+from pathlib import Path
+from threading import Lock, Thread
+import time
+from urllib.request import Request, urlopen
+
+from fastapi import APIRouter
+from fastapi.responses import FileResponse, JSONResponse
+
+router = APIRouter()
+DATA = Path(__file__).resolve().parents[2] / "frontend/public/data"
+URLS = {
+    "catalog": "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=json",
+    "events": "https://celestrak.org/SOCRATES/sort-minRange.csv",
+}
+KEYS = ("OBJECT_NAME OBJECT_ID EPOCH NORAD_CAT_ID MEAN_MOTION ECCENTRICITY INCLINATION "
+        "RA_OF_ASC_NODE ARG_OF_PERICENTER MEAN_ANOMALY MEAN_MOTION_DOT MEAN_MOTION_DDOT BSTAR").split()
+lock = Lock()
+last_attempt = {}
+cache = {}
+
+
+def catalog_rows(records):
+    result = {}
+    for row in records:
+        if all(k in row for k in KEYS):
+            result[int(row["NORAD_CAT_ID"])] = {k: row[k] for k in KEYS}
+    if not result:
+        raise ValueError("Empty catalogue")
+    return list(result.values())
+
+
+def encounter_rows(raw):
+    reader = csv.DictReader(io.StringIO(raw))
+    if not {"TCA", "TCA_RANGE", "TCA_RELATIVE_SPEED", "NORAD_CAT_ID_1", "NORAD_CAT_ID_2"}.issubset(reader.fieldnames or []):
+        raise ValueError("Unexpected screening feed")
+    events = {}
+    for row in reader:
+        distance, speed = float(row["TCA_RANGE"]), float(row["TCA_RELATIVE_SPEED"])
+        # Product display filter; stationary/docked pairs aren't collision alerts.
+        if not (0 <= distance <= 1 and math.isfinite(speed) and speed >= 1):
+            continue
+        when = datetime.fromisoformat(row["TCA"]).replace(tzinfo=timezone.utc).isoformat()
+        a, b = int(row["NORAD_CAT_ID_1"]), int(row["NORAD_CAT_ID_2"])
+        events[(min(a,b), max(a,b), when)] = dict(a=a, b=b, nameA=row["OBJECT_NAME_1"],
+            nameB=row["OBJECT_NAME_2"], utc=when, km=distance, speed=speed)
+    return sorted(events.values(), key=lambda e: e["utc"])
+
+
+def fetch_snapshot(kind):
+    with urlopen(Request(URLS[kind], headers={"User-Agent": "DebrisWatch/1.1 public orbital education"}), timeout=35) as response:
+        raw = response.read().decode("utf-8-sig")
+    rows = catalog_rows(json.loads(raw)) if kind == "catalog" else encounter_rows(raw)
+    return dict(captured=datetime.now(timezone.utc).isoformat(), source=URLS[kind], rows=rows)
+
+
+def refresh(kind):
+    try:
+        result = fetch_snapshot(kind)
+        with lock:
+            cache[kind] = result
+    except (OSError, ValueError, KeyError):
+        pass  # Keep the last successful dated snapshot.
+
+
+def world_feed(kind):
+    with lock:
+        if time.monotonic() - last_attempt.get(kind, -float("inf")) >= 7200:
+            last_attempt[kind] = time.monotonic()
+            Thread(target=refresh, args=(kind,), daemon=True).start()
+        result = cache.get(kind)
+    headers = {"Cache-Control": "no-store"}
+    if result is not None:
+        return JSONResponse(result, headers=headers)
+    return FileResponse(DATA / f"world-{kind}.json", media_type="application/json", headers=headers)
+
+
+@router.get("/api/v1/world/catalog")
+def world_catalog():
+    return world_feed("catalog")
+
+
+@router.get("/api/v1/world/events")
+def world_events():
+    return world_feed("events")
+
+@router.get("/api/v1/world/health-reports")
+def health_reports():
+    """Read an operator-maintained local JSON file. Never infer failures from orbit elements."""
+    import os
+    from pydantic import ValidationError
+    from .world_health import HealthFeed
+    path = os.environ.get("DEBRISWATCH_HEALTH_FILE")
+    headers = {"Cache-Control": "no-store"}
+    if not path:
+        return JSONResponse({"connected": False, "reports": []}, headers=headers)
+    try:
+        feed = HealthFeed.model_validate_json(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, ValidationError):
+        return JSONResponse({"detail":"Health data unavailable"}, status_code=503, headers=headers)
+    now = datetime.now(timezone.utc)
+    warnings = []
+    for item in feed.reports:
+        if not item.observed <= now < item.expires:
+            continue
+        deviations = [p for p in item.parameters if
+                      (p.lower is not None and p.value < p.lower) or
+                      (p.upper is not None and p.value > p.upper)]
+        if item.issue or deviations:
+            warning = item.model_dump(mode="json")
+            warning["parameters"] = [p.model_dump() for p in deviations]
+            warnings.append(warning)
+    return JSONResponse({"connected":True,"reports":warnings}, headers=headers)

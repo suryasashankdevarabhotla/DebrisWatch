@@ -6,10 +6,10 @@ import { EventDetailsPanel } from "./components/EventDetailsPanel";
 import { Fallback2DView } from "./components/Fallback2DView";
 import { GlobeView, type CameraCommand, type ViewMode } from "./components/GlobeView";
 import { HeaderBar } from "./components/HeaderBar";
-import { MobileBottomSheet } from "./components/MobileBottomSheet";
 import { PlaybackBar } from "./components/PlaybackBar";
 import { SatelliteHoverCard, SatellitePinnedCard } from "./components/SatelliteCard";
 import { SearchDock } from "./components/SearchDock";
+import { WorldGlobe } from "./components/WorldGlobe";
 import {
   type DataOrigin,
   type OfflineCacheStatus,
@@ -33,7 +33,9 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-const DEFAULT_SCENARIO_ID = "public-tle-catalog";
+type LabPane = "Options" | "Alerts" | "Details" | "Chart" | "Search" | null;
+
+const DEFAULT_SCENARIO_ID = "replay-2-critical-conjunction";
 const DEFAULT_VARIANT: TrackingVariant = "nominal";
 
 const NO_AVOIDANCE_FALLBACK: AvoidanceAnalysis = {
@@ -53,8 +55,19 @@ function initialQualityPreset(): QualityPreset {
   return isCoarse || cores <= 4 ? "fast" : "balanced";
 }
 
+function initialStart2D(): boolean {
+  if (typeof window === "undefined") return false;
+  return new URLSearchParams(window.location.search).get("mode") === "2d";
+}
+
 export function App() {
-  const [scenarioId, setScenarioId] = useState<string>(DEFAULT_SCENARIO_ID);
+  const start2D = useMemo(() => initialStart2D(), []);
+  const [world, setWorld] = useState<boolean>(() => !start2D);
+  const [pane, setPane] = useState<LabPane>(null);
+
+  const [scenarioId, setScenarioId] = useState<string>(() =>
+    start2D ? "public-tle-catalog" : DEFAULT_SCENARIO_ID
+  );
   const [variant, setVariant] = useState<TrackingVariant>(DEFAULT_VARIANT);
   const [customScenario, setCustomScenario] = useState<ScenarioSimulationResult | null>(null);
   const [reloadTick, setReloadTick] = useState<number>(0);
@@ -75,15 +88,12 @@ export function App() {
   const [viewMode, setViewMode] = useState<ViewMode>("globe");
   const [qualityPreset, setQualityPreset] = useState<QualityPreset>(initialQualityPreset);
   const [showAllCatalog, setShowAllCatalog] = useState<boolean>(false);
-
-  const [alertsDrawerOpen, setAlertsDrawerOpen] = useState<boolean>(true);
   const [filterConfig, setFilterConfig] = useState<DashboardFilterConfig>({
     maxWindowHours: 24,
-    maxMissKm: 150,
-    minRelSpeedKmS: 1,
+    maxMissKm: 25,
+    minRelSpeedKmS: 0,
   });
 
-  const [firstVisitDismissed, setFirstVisitDismissed] = useState<boolean>(false);
   const [cameraCommand, setCameraCommand] = useState<CameraCommand | null>({
     type: "whole-earth",
     seq: 1,
@@ -92,7 +102,7 @@ export function App() {
   const camSeqRef = useRef<number>(1);
 
   const [webGLAvailable, setWebGLAvailable] = useState<boolean>(() => detectWebGLSupport());
-  const [force2D, setForce2D] = useState<boolean>(false);
+  const [force2D, setForce2D] = useState<boolean>(() => start2D);
   const [offlineStatus, setOfflineStatus] = useState<OfflineCacheStatus>("preparing");
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? navigator.onLine : true
@@ -110,7 +120,7 @@ export function App() {
   const [openDialog, setOpenDialog] = useState<"install" | "attribution" | "custom-tle" | null>(null);
   const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null);
 
-  // Off-thread Web Worker orbital state
+  // Off-thread Web Worker orbital state for Encounter Lab / Custom TLE / 2D Fallback
   const workerClientRef = useRef<OrbitWorkerClient | null>(null);
   const [workerFrame, setWorkerFrame] = useState<WorkerFrameSnapshot | null>(null);
   const [selectedOrbitRing, setSelectedOrbitRing] = useState<Array<[number, number, number]>>([]);
@@ -122,7 +132,7 @@ export function App() {
 
   const requestSeqRef = useRef<number>(0);
   const lastReplayRef = useRef<{ id: string; variant: TrackingVariant }>({
-    id: DEFAULT_SCENARIO_ID,
+    id: start2D ? "public-tle-catalog" : DEFAULT_SCENARIO_ID,
     variant: DEFAULT_VARIANT,
   });
 
@@ -134,7 +144,16 @@ export function App() {
     []
   );
 
-  // Initialize Web Worker & browser listeners
+  const openWorld = useCallback(() => {
+    setPane(null);
+    setIsPlaying(false);
+    setSelectedObjectId(null);
+    setHoveredMarker(null);
+    setForce2D(false);
+    setWorld(true);
+  }, []);
+
+  // Initialize OrbitWorker & browser listeners
   useEffect(() => {
     const client = new OrbitWorkerClient();
     workerClientRef.current = client;
@@ -171,8 +190,9 @@ export function App() {
     };
   }, []);
 
-  // Load scenario & discard stale requests cleanly when scenarioId or variant changes
+  // Load Encounter Lab scenario & discard stale requests cleanly when inputs change
   useEffect(() => {
+    if (world) return;
     if (scenarioId === "custom-tle-screen" && customScenario) {
       setScenario(customScenario);
       setLoadingError(null);
@@ -199,12 +219,11 @@ export function App() {
 
         const defaultAvoid =
           (firstAlert && result.avoidance_by_alert?.[firstAlert.alert_id]) ?? result.avoidance;
-        const defaultOpt =
-          defaultAvoid.supported
-            ? defaultAvoid.recommended_option_id ??
-              defaultAvoid.options.find((o) => !o.is_baseline)?.option_id ??
-              null
-            : null;
+        const defaultOpt = defaultAvoid.supported
+          ? defaultAvoid.recommended_option_id ??
+            defaultAvoid.options.find((o) => !o.is_baseline)?.option_id ??
+            null
+          : null;
         setSelectedOptionId(defaultOpt);
 
         const defaultOffset = Math.max(
@@ -229,11 +248,11 @@ export function App() {
     return () => {
       controller.abort();
     };
-  }, [scenarioId, variant, reloadTick, customScenario, issueCameraCommand]);
+  }, [world, scenarioId, variant, reloadTick, customScenario, issueCameraCommand]);
 
-  // Register active scenario inside off-thread Web Worker
+  // Register active Encounter Lab scenario inside off-thread Web Worker
   useEffect(() => {
-    if (!scenario || !workerClientRef.current) return;
+    if (world || !scenario || !workerClientRef.current) return;
     workerClientRef.current.setScenario(scenario);
     let active = true;
     workerClientRef.current.evaluateFrame(clockOffsetS).then((snap) => {
@@ -242,11 +261,11 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [scenario]);
+  }, [world, scenario]);
 
-  // Update Web Worker positions synchronously as clock scrubs/plays
+  // Update Web Worker positions as lab clock scrubs/plays
   useEffect(() => {
-    if (!scenario || !workerClientRef.current) return;
+    if (world || !scenario || !workerClientRef.current) return;
     let active = true;
     workerClientRef.current.evaluateFrame(clockOffsetS).then((snap) => {
       if (active) setWorkerFrame(snap);
@@ -254,11 +273,11 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [clockOffsetS, scenario]);
+  }, [world, clockOffsetS, scenario]);
 
   // Compute detailed orbital trail ring off-thread for selected satellite
   useEffect(() => {
-    if (!scenario || !selectedObjectId || !workerClientRef.current) {
+    if (world || !scenario || !selectedObjectId || !workerClientRef.current) {
       setSelectedOrbitRing([]);
       return;
     }
@@ -269,11 +288,11 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [selectedObjectId, scenario]);
+  }, [world, selectedObjectId, scenario]);
 
-  // Smooth RAF simulation clock loop
+  // Smooth RAF simulation clock loop (runs only when playing in Encounter Lab)
   useEffect(() => {
-    if (!isPlaying || !scenario) return;
+    if (world || !isPlaying || !scenario) return;
     let rafId = 0;
     let lastTs = performance.now();
 
@@ -292,7 +311,7 @@ export function App() {
     };
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, scenario, speedMultiplier]);
+  }, [world, isPlaying, scenario, speedMultiplier]);
 
   const selectedAlert = useMemo(() => {
     if (!scenario || scenario.alerts.length === 0) return null;
@@ -308,7 +327,7 @@ export function App() {
     return scenario.objects.find((o) => o.object_id === selectedAlert.secondary_id) ?? null;
   }, [scenario, selectedAlert]);
 
-  // STRICT PER-ENCOUNTER BINDING (Section 8.2): never inherit DEBRIS-ALPHA's avoidance onto Beta
+  // Strict per-encounter binding: DEBRIS-BETA never inherits DEBRIS-ALPHA's avoidance
   const activeAvoidance = useMemo<AvoidanceAnalysis>(() => {
     if (!scenario || !selectedAlert) return NO_AVOIDANCE_FALLBACK;
     const byMap = scenario.avoidance_by_alert?.[selectedAlert.alert_id];
@@ -350,7 +369,7 @@ export function App() {
           null
       );
     }
-  }, [activeAvoidance, selectedAlert?.alert_id]);
+  }, [activeAvoidance, selectedAlert?.alert_id, selectedOptionId]);
 
   const currentClockUtc = useMemo(
     () => (scenario ? formatUtcTime(scenario.window_start_utc, clockOffsetS) : ""),
@@ -428,13 +447,15 @@ export function App() {
       activeAvoidance.options.find((o) => !o.is_baseline)?.option_id ??
       null;
     if (rec) setSelectedOptionId(rec);
-    document.getElementById("avoidance-comparison")?.scrollIntoView({
-      behavior: reducedMotion ? "auto" : "smooth",
-      block: "start",
-    });
+    setPane("Details");
+    requestAnimationFrame(() =>
+      document.getElementById("avoidance-comparison")?.scrollIntoView({
+        behavior: reducedMotion ? "auto" : "smooth",
+        block: "start",
+      })
+    );
   }, [activeAvoidance, reducedMotion]);
 
-  // BUG FIX #4 (Section 8.4): Restores baseline replay cleanly after custom TLE screening
   const handleResetDemo = useCallback(() => {
     setIsPlaying(false);
     setViewMode("globe");
@@ -455,26 +476,39 @@ export function App() {
   }, [issueCameraCommand]);
 
   const handleTrySimulatedEncounter = useCallback(() => {
-    setFirstVisitDismissed(true);
-    setAlertsDrawerOpen(true);
+    setWorld(false);
+    setPane(null);
     handleSelectScenario("replay-2-critical-conjunction", "nominal");
   }, [handleSelectScenario]);
 
-  const handleHoverObject = useCallback((objectId: string | null, clientX: number, clientY: number) => {
-    if (!objectId || isCompactLayout) {
-      setHoveredMarker(null);
-      return;
-    }
-    setHoveredMarker({ objectId, x: clientX, y: clientY });
-  }, [isCompactLayout]);
+  const handleHoverObject = useCallback(
+    (objectId: string | null, clientX: number, clientY: number) => {
+      if (!objectId || isCompactLayout) {
+        setHoveredMarker(null);
+        return;
+      }
+      setHoveredMarker({ objectId, x: clientX, y: clientY });
+    },
+    [isCompactLayout]
+  );
 
-  // Global keyboard controls (Space, ArrowLeft/Right, J, V, R)
+  // Global keyboard controls in Encounter Lab
   useEffect(() => {
+    if (world) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (openDialog) return;
+      if (e.key === "Escape") {
+        if (pane) {
+          setPane(null);
+          return;
+        }
+        setSelectedObjectId(null);
+        setHoveredMarker(null);
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select" || tag === "button") return;
-      if (openDialog) return;
 
       if (e.key === " ") {
         e.preventDefault();
@@ -499,7 +533,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleJumpToTCA, handleResetDemo, issueCameraCommand, openDialog, scenario]);
+  }, [world, pane, handleJumpToTCA, handleResetDemo, issueCameraCommand, openDialog, scenario]);
 
   const triggerInstallPrompt = async () => {
     if (!installPromptEvent) return;
@@ -526,328 +560,313 @@ export function App() {
   );
 
   return (
-    <div
-      className={`app-shell ${lowGraphics ? "is-low-graphics" : ""} ${
-        !alertsDrawerOpen && !isCompactLayout ? "alerts-collapsed" : ""
-      }`}
-    >
-      <a href="#main-viewport" className="skip-link visually-hidden">
-        Skip to orbital viewport
-      </a>
-
-      <HeaderBar
-        activeScenarioId={scenario?.scenario_id ?? scenarioId}
-        activeVariant={scenario?.tracking_variant ?? variant}
-        isFictional={scenario?.is_fictional ?? false}
-        qualityPreset={qualityPreset}
-        force2D={force2D}
-        webGLAvailable={webGLAvailable}
-        offlineStatus={offlineStatus}
-        dataOrigin={dataOrigin}
-        isOnline={isOnline}
-        canInstallPrompt={Boolean(installPromptEvent)}
-        onSelectScenario={handleSelectScenario}
-        onSelectVariant={(v) => {
-          lastReplayRef.current = { id: scenarioId, variant: v };
-          setVariant(v);
-        }}
-        onQualityChange={setQualityPreset}
-        onToggle2D={() => setForce2D((f) => !f)}
-        onOpenInstall={() => setOpenDialog("install")}
-        onOpenCustomTLE={() => setOpenDialog("custom-tle")}
-        onOpenAttribution={() => setOpenDialog("attribution")}
-      />
-
-      {loadingError && (
-        <div role="alert" className="global-error-banner">
-          {loadingError}
-        </div>
-      )}
-
-      {!scenario ? (
-        <main id="main-viewport" className="loading-stage" tabIndex={-1}>
-          <p>Loading DebrisWatch orbital catalog…</p>
-        </main>
+    <>
+      {world ? (
+        <WorldGlobe
+          openLab={(id, use2dMode) => {
+            setScenario(null);
+            setPane(null);
+            setWorld(false);
+            setForce2D(Boolean(use2dMode));
+            handleSelectScenario(id, id === "replay-3-degraded-tracking" ? "stale" : "nominal");
+          }}
+          dialog={setOpenDialog}
+        />
       ) : (
-        <div className="workspace-grid">
-          {!isCompactLayout && alertsDrawerOpen && (
-            <div className="desktop-left-rail">
-              <AlertsSidebar
-                alerts={scenario.alerts}
-                selectedAlertId={selectedAlert?.alert_id ?? null}
-                clockOffsetS={clockOffsetS}
-                windowStartUtc={scenario.window_start_utc}
-                isFictional={scenario.is_fictional}
-                onSelectAlert={handleSelectAlertAndFocus}
-                showAllCatalog={showAllCatalog}
-                onToggleShowAllCatalog={() => setShowAllCatalog((v) => !v)}
-                objectCount={scenario.objects.length}
-                filterConfig={filterConfig}
-                onFilterConfigChange={setFilterConfig}
-                healthResult={healthResult}
-                acknowledgedHealthIds={acknowledgedHealthIds}
-                onAcknowledgeHealthAlert={(id) =>
-                  setAcknowledgedHealthIds((prev) => new Set(prev).add(id))
-                }
-                onFocusHealthSatellite={handleSelectObjectAndFly}
-                onSubmitTestTelemetry={(rec) => {
-                  setHealthFeedConnected(true);
-                  setTelemetryRecords((prev) => [...prev, rec]);
-                }}
-                onDisconnectTestTelemetry={() => {
-                  setHealthFeedConnected(false);
-                  setTelemetryRecords([]);
-                }}
-                onCollapse={() => setAlertsDrawerOpen(false)}
+        <div className={`app-shell lab ${lowGraphics ? "is-low-graphics" : ""}`}>
+          <div className="lab-nav">
+            <button type="button" onClick={openWorld}>
+              ‹ World globe
+            </button>
+            <strong>{scenario?.title || "Encounter lab"}</strong>
+            <button
+              type="button"
+              className="glass options-button"
+              aria-label="Options"
+              aria-expanded={pane !== null}
+              aria-controls="lab-drawer"
+              onClick={() => setPane(pane ? null : "Options")}
+            >
+              <span aria-hidden="true">•••</span>
+            </button>
+          </div>
+
+          {pane && (
+            <>
+              <button
+                type="button"
+                aria-label="Dismiss panel"
+                className="panel-scrim"
+                onClick={() => setPane(null)}
               />
+              <section
+                id="lab-drawer"
+                aria-label={pane}
+                className={`lab-drawer glass ${pane === "Chart" ? "wide" : ""}`}
+              >
+                <div className="menu-heading">
+                  {pane !== "Options" && (
+                    <button type="button" aria-label="Back to options" onClick={() => setPane("Options")}>
+                      ‹
+                    </button>
+                  )}
+                  <h2>{pane}</h2>
+                  <button type="button" aria-label="Close panel" onClick={() => setPane(null)}>
+                    ×
+                  </button>
+                </div>
+
+                {pane === "Options" && (
+                  <>
+                    <div className="lab-links">
+                      <button type="button" onClick={() => setPane("Alerts")}>
+                        Ranked alerts &amp; telemetry ({scenario ? scenario.alerts.length : 0})
+                      </button>
+                      <button type="button" onClick={() => setPane("Details")}>
+                        Encounter details &amp; manoeuvres
+                      </button>
+                      <button type="button" onClick={() => setPane("Chart")}>
+                        Distance chart
+                      </button>
+                      <button type="button" onClick={() => setPane("Search")}>
+                        Satellite search
+                      </button>
+                    </div>
+                    <HeaderBar
+                      onOpenWorld={openWorld}
+                      activeScenarioId={scenario?.scenario_id ?? scenarioId}
+                      activeVariant={scenario?.tracking_variant ?? variant}
+                      isFictional={scenario?.is_fictional ?? true}
+                      qualityPreset={qualityPreset}
+                      force2D={force2D}
+                      webGLAvailable={webGLAvailable}
+                      offlineStatus={offlineStatus}
+                      dataOrigin={dataOrigin}
+                      isOnline={isOnline}
+                      canInstallPrompt={Boolean(installPromptEvent)}
+                      onSelectScenario={(id, v) => {
+                        setPane(null);
+                        handleSelectScenario(id, v);
+                      }}
+                      onSelectVariant={(v) => {
+                        lastReplayRef.current = { id: scenarioId, variant: v };
+                        setVariant(v);
+                      }}
+                      onQualityChange={setQualityPreset}
+                      onToggle2D={() => setForce2D((f) => !f)}
+                      onOpenInstall={() => setOpenDialog("install")}
+                      onOpenCustomTLE={() => setOpenDialog("custom-tle")}
+                      onOpenAttribution={() => setOpenDialog("attribution")}
+                    />
+                    <p>
+                      {scenario?.data_source_label} · {switchLatencyMs} ms
+                    </p>
+                  </>
+                )}
+
+                {pane === "Search" && scenario && (
+                  <SearchDock
+                    objects={scenario.objects}
+                    selectedObjectId={selectedObjectId}
+                    plottedCount={workerFrame?.plottedCount ?? scenario.catalog_plotted_count ?? scenario.objects.length}
+                    catalogTotalCount={scenario.catalog_total_count ?? scenario.objects.length}
+                    failedCount={workerFrame?.failedCount ?? scenario.catalog_failed_count ?? 0}
+                    sourceName={scenario.catalog_source_name || scenario.data_source_label}
+                    fetchUtc={scenario.catalog_fetch_utc || scenario.window_start_utc}
+                    currentClockUtc={currentClockUtc}
+                    isOfflineSnapshot={dataOrigin === "offline-snapshot" || !isOnline}
+                    canGoBackView={canGoBackView}
+                    alertsOpen={false}
+                    alertCount={scenario.alerts.length + healthResult.active_alerts.length}
+                    isCompact={isCompactLayout}
+                    onSelectObject={(oid) => {
+                      setPane(null);
+                      handleSelectObjectAndFly(oid);
+                    }}
+                    onShowWholeEarth={() => {
+                      setViewMode("globe");
+                      issueCameraCommand("whole-earth");
+                    }}
+                    onPreviousView={() => issueCameraCommand("previous")}
+                    onToggleAlerts={() => setPane("Alerts")}
+                  />
+                )}
+
+                {pane === "Alerts" && scenario && (
+                  <AlertsSidebar
+                    alerts={scenario.alerts}
+                    selectedAlertId={selectedAlert?.alert_id ?? null}
+                    clockOffsetS={clockOffsetS}
+                    windowStartUtc={scenario.window_start_utc}
+                    isFictional={scenario.is_fictional}
+                    onSelectAlert={(id) => {
+                      handleSelectAlertAndFocus(id);
+                      setPane("Details");
+                    }}
+                    showAllCatalog={showAllCatalog}
+                    onToggleShowAllCatalog={() => setShowAllCatalog((v) => !v)}
+                    objectCount={scenario.objects.length}
+                    filterConfig={filterConfig}
+                    onFilterConfigChange={setFilterConfig}
+                    healthResult={healthResult}
+                    acknowledgedHealthIds={acknowledgedHealthIds}
+                    onAcknowledgeHealthAlert={(id) =>
+                      setAcknowledgedHealthIds((prev) => new Set(prev).add(id))
+                    }
+                    onFocusHealthSatellite={(oid) => {
+                      setPane(null);
+                      handleSelectObjectAndFly(oid);
+                    }}
+                    onSubmitTestTelemetry={(rec) => {
+                      setHealthFeedConnected(true);
+                      setTelemetryRecords((prev) => [...prev, rec]);
+                    }}
+                    onDisconnectTestTelemetry={() => {
+                      setHealthFeedConnected(false);
+                      setTelemetryRecords([]);
+                    }}
+                  />
+                )}
+
+                {pane === "Details" && scenario && (
+                  <EventDetailsPanel
+                    alert={selectedAlert}
+                    secondaryObject={secondaryObject}
+                    avoidance={activeAvoidance}
+                    variantComparison={activeVariantComparison}
+                    activeVariant={scenario.tracking_variant}
+                    selectedOptionId={selectedOption?.option_id ?? null}
+                    clockOffsetS={clockOffsetS}
+                    windowStartUtc={scenario.window_start_utc}
+                    onSelectOption={setSelectedOptionId}
+                    onSelectVariant={(v) => {
+                      lastReplayRef.current = { id: scenarioId, variant: v };
+                      setVariant(v);
+                    }}
+                    onFlyToEncounter={() => {
+                      setViewMode("encounter");
+                      issueCameraCommand("encounter");
+                      setPane(null);
+                    }}
+                    onTrySimulatedEncounter={handleTrySimulatedEncounter}
+                  />
+                )}
+
+                {pane === "Chart" && scenario && (
+                  <DistanceChart
+                    windowStartUtc={scenario.window_start_utc}
+                    durationS={scenario.duration_s}
+                    alert={selectedAlert}
+                    selectedOption={selectedOption}
+                    clockOffsetS={clockOffsetS}
+                    onScrub={(off) => {
+                      setIsPlaying(false);
+                      setClockOffsetS(off);
+                    }}
+                  />
+                )}
+              </section>
+            </>
+          )}
+
+          {loadingError && (
+            <div role="alert" className="global-error-banner">
+              {loadingError}
             </div>
           )}
 
-          <main id="main-viewport" className="center-stage" tabIndex={-1}>
-            <div className="viewport-frame">
-              {/* Upper-left Search & Catalogue Provenance Dock + Welcome Paths */}
-              <div className="viewport-overlay-top">
-                <SearchDock
-                  objects={scenario.objects}
-                  selectedObjectId={selectedObjectId}
-                  plottedCount={workerFrame?.plottedCount ?? scenario.catalog_plotted_count ?? scenario.objects.length}
-                  catalogTotalCount={scenario.catalog_total_count ?? scenario.objects.length}
-                  failedCount={workerFrame?.failedCount ?? scenario.catalog_failed_count ?? 0}
-                  sourceName={scenario.catalog_source_name || scenario.data_source_label}
-                  fetchUtc={scenario.catalog_fetch_utc || scenario.window_start_utc}
-                  currentClockUtc={currentClockUtc}
-                  isOfflineSnapshot={dataOrigin === "offline-snapshot" || !isOnline}
-                  canGoBackView={canGoBackView}
-                  alertsOpen={alertsDrawerOpen}
-                  alertCount={scenario.alerts.length + healthResult.active_alerts.length}
-                  isCompact={isCompactLayout}
-                  onSelectObject={(oid) => handleSelectObjectAndFly(oid)}
-                  onShowWholeEarth={() => {
-                    setViewMode("globe");
-                    issueCameraCommand("whole-earth");
-                  }}
-                  onPreviousView={() => issueCameraCommand("previous")}
-                  onToggleAlerts={() => setAlertsDrawerOpen((o) => !o)}
-                />
-
-                {!firstVisitDismissed && (
-                  <aside className="glass-panel onboarding-card" aria-label="Quick Start Guide">
-                    <div className="onboarding-head">
-                      <span className="onboarding-tip">
-                        Drag to rotate Earth. Hover or tap a satellite to inspect it.
-                      </span>
-                      <button
-                        type="button"
-                        className="glass-icon-btn"
-                        onClick={() => setFirstVisitDismissed(true)}
-                        aria-label="Dismiss tip"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                    <div className="onboarding-actions">
-                      <button
-                        type="button"
-                        className="glass-btn btn-xs"
-                        onClick={() => {
-                          setFirstVisitDismissed(true);
-                          document.getElementById("sat-search-input")?.focus();
-                        }}
-                      >
-                        Explore satellites
-                      </button>
-                      <button
-                        type="button"
-                        className="glass-btn btn-xs"
-                        onClick={() => {
-                          setFirstVisitDismissed(true);
-                          setAlertsDrawerOpen(true);
-                        }}
-                      >
-                        Investigate an encounter
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-primary btn-xs"
-                        onClick={handleTrySimulatedEncounter}
-                      >
-                        Try a simulated encounter
-                      </button>
-                    </div>
-                  </aside>
+          {!scenario ? (
+            <main id="main-viewport" className="loading-stage" tabIndex={-1}>
+              <p>Loading replay…</p>
+            </main>
+          ) : (
+            <main id="main-viewport" className="lab-stage" tabIndex={-1}>
+              <div className="viewport-frame">
+                {selectedObject && (
+                  <div className="viewport-overlay-top">
+                    <SatellitePinnedCard
+                      object={selectedObject}
+                      liveState={workerFrame?.states[selectedObject.object_id] ?? null}
+                      conjunctionAlerts={alertsForObject(selectedObject.object_id)}
+                      healthAlerts={healthAlertsForObject(selectedObject.object_id)}
+                      onDismiss={() => setSelectedObjectId(null)}
+                      onFocusAlert={(aid) => {
+                        handleSelectAlertAndFocus(aid);
+                        setPane("Details");
+                      }}
+                    />
+                  </div>
                 )}
 
-                {!isCompactLayout && selectedObject && (
-                  <SatellitePinnedCard
-                    object={selectedObject}
-                    liveState={workerFrame?.states[selectedObject.object_id] ?? null}
-                    conjunctionAlerts={alertsForObject(selectedObject.object_id)}
-                    healthAlerts={healthAlertsForObject(selectedObject.object_id)}
-                    onDismiss={() => setSelectedObjectId(null)}
-                    onFocusAlert={(aid) => handleSelectAlertAndFocus(aid)}
+                {use2D ? (
+                  <Fallback2DView
+                    scenario={scenario}
+                    workerFrame={workerFrame}
+                    selectedObjectId={selectedObjectId}
+                    selectedOrbitRing={selectedOrbitRing}
+                    selectedAlert={selectedAlert}
+                    selectedOption={selectedOption}
+                    clockOffsetS={clockOffsetS}
+                    viewMode={viewMode}
+                    onHoverObject={handleHoverObject}
+                    onSelectObject={handleSelectObjectAndFly}
+                  />
+                ) : (
+                  <GlobeView
+                    scenario={scenario}
+                    workerFrame={workerFrame}
+                    selectedObjectId={selectedObjectId}
+                    selectedOrbitRing={selectedOrbitRing}
+                    selectedAlert={selectedAlert}
+                    selectedOption={selectedOption}
+                    clockOffsetS={clockOffsetS}
+                    viewMode={viewMode}
+                    qualityPreset={qualityPreset}
+                    showAllCatalog={showAllCatalog}
+                    reducedMotion={reducedMotion}
+                    isCompactLayout={isCompactLayout}
+                    cameraCommand={cameraCommand}
+                    onCameraHistoryChange={setCanGoBackView}
+                    onHoverObject={handleHoverObject}
+                    onSelectObject={handleSelectObjectAndFly}
+                    onWebGLError={() => setWebGLAvailable(false)}
                   />
                 )}
               </div>
 
-              {use2D ? (
-                <Fallback2DView
-                  scenario={scenario}
-                  workerFrame={workerFrame}
-                  selectedObjectId={selectedObjectId}
-                  selectedOrbitRing={selectedOrbitRing}
-                  selectedAlert={selectedAlert}
-                  selectedOption={selectedOption}
-                  clockOffsetS={clockOffsetS}
-                  viewMode={viewMode}
-                  onHoverObject={handleHoverObject}
-                  onSelectObject={handleSelectObjectAndFly}
-                />
-              ) : (
-                <GlobeView
-                  scenario={scenario}
-                  workerFrame={workerFrame}
-                  selectedObjectId={selectedObjectId}
-                  selectedOrbitRing={selectedOrbitRing}
-                  selectedAlert={selectedAlert}
-                  selectedOption={selectedOption}
-                  clockOffsetS={clockOffsetS}
-                  viewMode={viewMode}
-                  qualityPreset={qualityPreset}
-                  showAllCatalog={showAllCatalog}
-                  reducedMotion={reducedMotion}
-                  isCompactLayout={isCompactLayout}
-                  cameraCommand={cameraCommand}
-                  onCameraHistoryChange={setCanGoBackView}
-                  onHoverObject={handleHoverObject}
-                  onSelectObject={handleSelectObjectAndFly}
-                  onWebGLError={() => setWebGLAvailable(false)}
-                />
-              )}
-            </div>
-
-            {!isCompactLayout && (
-              <div className="desktop-chart-wrap">
-                <DistanceChart
-                  windowStartUtc={scenario.window_start_utc}
-                  durationS={scenario.duration_s}
-                  alert={selectedAlert}
-                  selectedOption={selectedOption}
-                  clockOffsetS={clockOffsetS}
-                  onScrub={(off) => {
-                    setIsPlaying(false);
-                    setClockOffsetS(off);
-                  }}
-                />
-              </div>
-            )}
-
-            <PlaybackBar
-              windowStartUtc={scenario.window_start_utc}
-              durationS={scenario.duration_s}
-              clockOffsetS={clockOffsetS}
-              tcaOffsetS={selectedAlert?.tca_offset_s ?? null}
-              isPlaying={isPlaying}
-              speedMultiplier={speedMultiplier}
-              viewMode={viewMode}
-              supportsAvoidance={activeAvoidance.supported}
-              onTogglePlay={() => setIsPlaying((p) => !p)}
-              onSpeedChange={setSpeedMultiplier}
-              onScrub={(off) => {
-                setIsPlaying(false);
-                setClockOffsetS(off);
-              }}
-              onJumpToTCA={handleJumpToTCA}
-              onCompareOptions={handleCompareOptions}
-              onResetDemo={handleResetDemo}
-              onViewModeChange={(mode) => {
-                setViewMode(mode);
-                issueCameraCommand(mode === "encounter" ? "encounter" : "whole-earth");
-              }}
-            />
-
-            <span className="visually-hidden" aria-live="off">
-              {scenario.title} · Switch {switchLatencyMs} ms
-            </span>
-          </main>
-
-          {!isCompactLayout && (
-            <div className="desktop-right-rail">
-              <EventDetailsPanel
-                alert={selectedAlert}
-                secondaryObject={secondaryObject}
-                avoidance={activeAvoidance}
-                variantComparison={activeVariantComparison}
-                activeVariant={scenario.tracking_variant}
-                selectedOptionId={selectedOption?.option_id ?? null}
-                clockOffsetS={clockOffsetS}
+              <PlaybackBar
                 windowStartUtc={scenario.window_start_utc}
-                onSelectOption={setSelectedOptionId}
-                onSelectVariant={(v) => {
-                  lastReplayRef.current = { id: scenarioId, variant: v };
-                  setVariant(v);
+                durationS={scenario.duration_s}
+                clockOffsetS={clockOffsetS}
+                tcaOffsetS={selectedAlert?.tca_offset_s ?? null}
+                isPlaying={isPlaying}
+                speedMultiplier={speedMultiplier}
+                viewMode={viewMode}
+                supportsAvoidance={activeAvoidance.supported}
+                onTogglePlay={() => setIsPlaying((p) => !p)}
+                onSpeedChange={setSpeedMultiplier}
+                onScrub={(off) => {
+                  setIsPlaying(false);
+                  setClockOffsetS(off);
                 }}
-                onFlyToEncounter={() => {
-                  setViewMode("encounter");
-                  issueCameraCommand("encounter");
+                onJumpToTCA={handleJumpToTCA}
+                onCompareOptions={handleCompareOptions}
+                onResetDemo={handleResetDemo}
+                onViewModeChange={(mode) => {
+                  setViewMode(mode);
+                  issueCameraCommand(mode === "encounter" ? "encounter" : "whole-earth");
                 }}
-                onTrySimulatedEncounter={handleTrySimulatedEncounter}
               />
-            </div>
-          )}
 
-          {isCompactLayout && (
-            <MobileBottomSheet
-              scenario={scenario}
-              selectedObject={selectedObject}
-              selectedLiveState={selectedObject ? workerFrame?.states[selectedObject.object_id] ?? null : null}
-              selectedObjConjunctionAlerts={alertsForObject(selectedObject?.object_id ?? null)}
-              selectedObjHealthAlerts={healthAlertsForObject(selectedObject?.object_id ?? null)}
-              selectedAlert={selectedAlert}
-              secondaryObject={secondaryObject}
-              activeAvoidance={activeAvoidance}
-              activeVariantComparison={activeVariantComparison}
-              selectedOption={selectedOption}
-              clockOffsetS={clockOffsetS}
-              showAllCatalog={showAllCatalog}
-              filterConfig={filterConfig}
-              healthResult={healthResult}
-              acknowledgedHealthIds={acknowledgedHealthIds}
-              onSelectAlert={handleSelectAlertAndFocus}
-              onSelectOption={setSelectedOptionId}
-              onSelectVariant={(v) => {
-                lastReplayRef.current = { id: scenarioId, variant: v };
-                setVariant(v);
-              }}
-              onToggleShowAllCatalog={() => setShowAllCatalog((v) => !v)}
-              onFilterConfigChange={setFilterConfig}
-              onAcknowledgeHealthAlert={(id) =>
-                setAcknowledgedHealthIds((prev) => new Set(prev).add(id))
-              }
-              onFocusSatellite={(oid) => handleSelectObjectAndFly(oid)}
-              onDismissPinnedObject={() => setSelectedObjectId(null)}
-              onSubmitTestTelemetry={(rec) => {
-                setHealthFeedConnected(true);
-                setTelemetryRecords((prev) => [...prev, rec]);
-              }}
-              onDisconnectTestTelemetry={() => {
-                setHealthFeedConnected(false);
-                setTelemetryRecords([]);
-              }}
-              onFlyToEncounter={() => {
-                setViewMode("encounter");
-                issueCameraCommand("encounter");
-              }}
-              onTrySimulatedEncounter={handleTrySimulatedEncounter}
-              onScrub={(off) => {
-                setIsPlaying(false);
-                setClockOffsetS(off);
-              }}
-            />
+              <span className="visually-hidden" aria-live="off">
+                {scenario.title} · Switch {switchLatencyMs} ms
+              </span>
+            </main>
           )}
         </div>
       )}
 
-      {!isCompactLayout && hoveredObject && hoveredMarker && (
+      {!world && !isCompactLayout && hoveredObject && hoveredMarker && (
         <SatelliteHoverCard
           object={hoveredObject}
           liveState={workerFrame?.states[hoveredObject.object_id] ?? null}
@@ -865,8 +884,13 @@ export function App() {
         canInstallPrompt={Boolean(installPromptEvent)}
         onTriggerInstall={triggerInstallPrompt}
         onCustomResult={(res) => {
+          setWorld(false);
+          setPane(null);
+          setIsPlaying(false);
           setCustomScenario(res);
           setScenarioId("custom-tle-screen");
+          setVariant("nominal");
+          setLoadingError(null);
           setScenario(res);
           setDataOrigin("online-api");
           setSelectedAlertId(res.alerts[0]?.alert_id ?? null);
@@ -879,7 +903,7 @@ export function App() {
           issueCameraCommand("whole-earth");
         }}
       />
-    </div>
+    </>
   );
 }
 

@@ -2,6 +2,7 @@ import type { DataOrigin, OfflineCacheStatus } from "../engine/client";
 import type { QualityPreset, TrackingVariant } from "../types/api";
 
 interface HeaderBarProps {
+  onOpenWorld?: () => void;
   activeScenarioId: string;
   activeVariant: TrackingVariant;
   isFictional: boolean;
@@ -36,6 +37,7 @@ const VARIANTS: Array<{ id: TrackingVariant; label: string }> = [
 ];
 
 export function HeaderBar({
+  onOpenWorld,
   activeScenarioId,
   activeVariant,
   isFictional,
@@ -79,6 +81,11 @@ export function HeaderBar({
       </div>
 
       <nav className="replay-nav" aria-label="Orbital Monitoring Modes">
+        {onOpenWorld && (
+          <button type="button" className="btn-primary" title="World globe" onClick={onOpenWorld}>
+            World globe
+          </button>
+        )}
         {SCENARIO_BUTTONS.map((btn) => {
           const active = activeScenarioId === btn.id;
           return (

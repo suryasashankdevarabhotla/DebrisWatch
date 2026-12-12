@@ -1,0 +1,564 @@
+.world,
+.lab {
+  --line: rgba(174, 220, 255, 0.18);
+  --ink: #f2f8ff;
+  --muted: #a8bfd0;
+  color: var(--ink);
+  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+}
+.world {
+  position: relative;
+  height: 100dvh;
+  isolation: isolate;
+  overflow: hidden;
+  background: #030710;
+}
+.world-canvas,
+.world-canvas > .cesium-viewer {
+  width: 100%;
+  height: 100%;
+}
+.world-canvas::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 37%,
+    rgba(3, 10, 23, 0.35) 74%,
+    rgba(2, 7, 16, 0.83)
+  );
+}
+.glass {
+  background: linear-gradient(135deg, #15263be8, #0a1524eb);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow:
+    0 14px 45px #0006,
+    inset 0 1px #ffffff0a;
+  backdrop-filter: blur(19px) saturate(125%);
+  -webkit-backdrop-filter: blur(19px) saturate(125%);
+}
+.world button,
+.lab-nav button,
+.menu-heading button,
+.lab-links button {
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+}
+.world :is(h2, h3, p),
+.menu-heading h2 {
+  margin: 0;
+}
+.world p,
+.world small,
+.lab-drawer > p {
+  color: var(--muted);
+  line-height: 1.5;
+}
+.world a,
+.mission-card summary,
+.impact-estimate summary {
+  color: #89e3ff;
+  cursor: pointer;
+}
+.brand-lockup,
+.world-tools,
+.world-footer,
+.menu-heading,
+.lab-nav {
+  display: flex;
+  align-items: center;
+}
+.brand-lockup,
+.world-tools,
+.world-footer {
+  position: absolute;
+  text-shadow: 0 1px 7px #000;
+}
+.brand-lockup,
+.world-tools {
+  top: max(22px, env(safe-area-inset-top));
+  height: 46px;
+}
+.brand-lockup {
+  left: 2.1vw;
+  gap: 9px;
+  font-size: 22px;
+  letter-spacing: -0.6px;
+  pointer-events: none;
+}
+.brand-lockup img {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+.brand-lockup span {
+  color: #8ce1f8;
+}
+.world-tools {
+  right: 2.1vw;
+  gap: 20px;
+}
+.world-tools time {
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: 1px;
+  font-variant-numeric: tabular-nums;
+}
+.world-tools time span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.world .options-button,
+.lab-nav .options-button {
+  position: relative;
+  color: white;
+  letter-spacing: 2px;
+  font-weight: 800;
+  background: #0c1d30ca;
+  border: 1px solid #9ccadf61;
+  border-radius: 50%;
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  padding: 0 0 2px 2px;
+  line-height: 1;
+}
+.world .options-button:hover,
+.lab-nav .options-button:hover,
+.world .options-button[aria-expanded="true"] {
+  background: #16354c;
+  border-color: #84d6eb;
+}
+.options-button i {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 100%;
+  background: #ffa879;
+}
+.world-footer {
+  bottom: max(26px, env(safe-area-inset-bottom));
+  left: 2.2vw;
+  right: 2.2vw;
+  justify-content: space-between;
+  color: #bdd1df;
+  font-size: 12px;
+  pointer-events: none;
+}
+.world-footer b {
+  color: #eefaff;
+  font-variant-numeric: tabular-nums;
+}
+.world-footer div:before {
+  content: "";
+  display: inline-block;
+  background: #8fe5ff;
+  width: 6px;
+  height: 6px;
+  box-shadow: 0 0 8px #2acdf5;
+  margin: 0 8px 2px 0;
+  border-radius: 100%;
+}
+.world-menu,
+.lab-drawer {
+  position: absolute;
+  z-index: 10;
+  top: max(82px, calc(env(safe-area-inset-top) + 55px));
+  right: 2.1vw;
+  width: min(340px, 96vw);
+  max-height: calc(100dvh - 104px);
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.menu-heading {
+  gap: 5px;
+  padding: 0 4px 6px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
+}
+.menu-heading h2 {
+  font-size: 16px;
+  flex: 1;
+  padding-left: 6px;
+}
+.menu-heading button,
+.world .mini-close {
+  font-size: 23px;
+  height: 36px;
+  width: 36px;
+  border-radius: 10px;
+  color: #bdcfdf;
+}
+.world-menu > button,
+.lab-links button {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  align-items: center;
+  padding: 11px;
+  border-radius: 10px;
+  min-height: 44px;
+  font-weight: 500;
+}
+.world-menu > button:hover,
+.lab-links button:hover,
+.menu-heading button:hover,
+.world .mini-close:hover {
+  background: #5082a133;
+}
+.world-menu > button span,
+.world-menu kbd {
+  color: #92dff7;
+  margin-left: 10px;
+}
+.world-menu :is(p, small, h3, label) {
+  display: block;
+  margin: 12px 9px;
+}
+.world-menu h3 {
+  font-size: 14px;
+  color: #a5e5f7;
+}
+.world-menu input:not([type="checkbox"]),
+.world-menu select,
+.impact-estimate input {
+  font: inherit;
+  width: 100%;
+  color: #eef8ff;
+  background: #0b192b;
+  border: 1px solid #3d5268;
+  border-radius: 8px;
+  padding: 10px;
+  margin: 4px 0;
+}
+.world-event {
+  margin: 12px 2px;
+  padding: 12px;
+  border-left: 2px solid #ffc378;
+  background: #07111c88;
+}
+.world-event p {
+  font-size: 13px;
+  margin: 9px 0;
+}
+.world-event small {
+  margin: 0;
+}
+.impact-estimate label,
+.impact-estimate output {
+  display: block;
+  margin: 6px 0;
+}
+.mission-card {
+  position: fixed;
+  z-index: 5;
+  width: min(308px, calc(100vw - 20px));
+  padding: 17px;
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+  font-size: 13px;
+}
+.mission-card.pinned {
+  left: 2.1vw;
+  top: 90px;
+  max-height: calc(100dvh - 140px);
+}
+.mission-card h2 {
+  font-size: 18px;
+  letter-spacing: -0.3px;
+  margin: 4px 0 7px;
+}
+.mission-card b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.mission-card p {
+  margin: 4px 0 11px;
+}
+.mission-card .kicker {
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: #9ee5ff;
+}
+.mission-card .mini-close {
+  float: right;
+  margin: -9px -8px 0 0;
+}
+.mission-card .path-label {
+  font-size: 11px;
+  color: #ffe29b;
+}
+.mission-card dl {
+  margin: 11px 0 10px;
+}
+.mission-card .orbit-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 12px;
+  border-block: 1px solid var(--line);
+  padding-block: 10px;
+}
+.mission-card dt {
+  color: #9caec0;
+  font-size: 11px;
+  text-transform: capitalize;
+}
+.mission-card dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.mission-card details dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 5px;
+}
+.world .action {
+  margin-top: 10px;
+  color: #9be7fa;
+  font-weight: 600;
+}
+.emergency,
+.feed-error,
+.world-nogl {
+  position: absolute;
+  z-index: 7;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(405px, calc(100vw - 24px));
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.emergency {
+  display: flex;
+  align-items: center;
+  border: 1px solid #e8b25d9c;
+  background: #33240cf2;
+}
+.emergency.health {
+  background: #391625f2;
+  border-color: #fe7d9b88;
+}
+.emergency button:first-child {
+  text-align: left;
+  display: grid;
+  gap: 4px;
+  flex: 1;
+}
+.emergency button:last-child {
+  font-size: 24px;
+  width: 40px;
+}
+.feed-error,
+.world-nogl {
+  top: 36%;
+  background: #101c2e;
+}
+.lab-nav {
+  justify-content: space-between;
+  padding: 10px 18px;
+  background: #070e19;
+  gap: 10px;
+}
+.lab-nav strong {
+  font-size: 14px;
+  text-align: center;
+}
+.lab-nav button:first-child {
+  color: #93e3ff;
+  font-weight: 600;
+}
+.lab-stage {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+  min-width: 0;
+}
+.lab .viewport-frame {
+  min-block-size: 0;
+}
+.lab .playback-bar {
+  position: relative;
+  z-index: 11;
+}
+.lab-drawer {
+  top: 70px;
+  width: min(400px, 96vw);
+  max-height: calc(100dvh - 195px);
+}
+.lab-drawer.wide {
+  width: min(710px, 96vw);
+}
+.lab-drawer .panel {
+  height: auto;
+  overflow: visible;
+}
+.panel-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  background: transparent;
+  border: none;
+}
+.lab .top-header,
+.lab .header-controls,
+.lab .replay-nav {
+  display: flex;
+  flex-wrap: wrap;
+  overflow: visible;
+  max-width: 100%;
+  background: none;
+  justify-content: flex-start;
+  padding: 4px;
+  gap: 6px;
+}
+.lab .brand-group,
+.lab .top-header .btn-primary[title="World globe"] {
+  display: none;
+}
+.lab .top-header .header-controls {
+  flex-basis: 100%;
+}
+.lab .top-header button {
+  white-space: normal;
+}
+.lab .viewport-hud-top {
+  display: none;
+}
+.lab .fallback-2d-wrap .viewport-hud-top {
+  display: flex;
+}
+@media (max-width: 760px) {
+  .world-tools {
+    right: 14px;
+    top: 12px;
+  }
+  .brand-lockup {
+    left: 12px;
+    top: 12px;
+    font-size: 19px;
+  }
+  .brand-lockup img {
+    width: 34px;
+    height: 34px;
+  }
+  .world-tools time,
+  .hint {
+    display: none;
+  }
+  .world-footer {
+    justify-content: center;
+    bottom: 30px;
+    font-size: 11px;
+  }
+  .world-menu,
+  .lab-drawer {
+    right: 10px;
+    width: min(360px, calc(100vw - 20px));
+    top: 68px;
+    max-height: calc(100dvh - 80px);
+  }
+  .mission-card.pinned {
+    top: auto;
+    left: 10px;
+    bottom: 12px;
+    width: calc(100vw - 20px);
+    max-height: 44dvh;
+  }
+  .emergency {
+    top: 68px;
+  }
+  .lab-nav strong {
+    font-size: 12px;
+  }
+}
+@media (max-height: 500px) {
+  .world-footer {
+    display: none;
+  }
+  .mission-card.pinned {
+    top: 10px;
+    width: 280px;
+    max-height: calc(100dvh - 20px);
+    bottom: auto;
+  }
+  .brand-lockup,
+  .world-tools {
+    top: 8px;
+  }
+  .world-menu {
+    top: 60px;
+    max-height: calc(100dvh - 70px);
+  }
+}
+
+@media (max-width: 760px) and (orientation: portrait) {
+  .world-canvas.inspecting {
+    height: 56dvh;
+  }
+  .world:has(.pinned) .world-footer {
+    display: none;
+  }
+  .world .mission-card.pinned {
+    bottom: 6px;
+    max-height: 43dvh;
+  }
+}
+.extra-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.mission-card summary {
+  padding: 6px 0;
+}
+.mission-card details dd {
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.tle-form input::file-selector-button {
+  background: #18384a;
+  color: #b6f0ff;
+  border: 1px solid #36637c;
+  padding: 8px 12px;
+  margin-right: 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.tle-form small {
+  line-height: 1.5;
+  color: #b5c9da;
+  margin-bottom: 8px;
+}
+.world :focus-visible {
+  outline: 2px solid #9feeff;
+  outline-offset: -2px;
+}
+.lab-drawer .panel {
+  border: none;
+  padding: 4px 2px;
+}
+.lab-drawer.wide {
+  width: min(710px, 96vw);
+}
+@media (pointer: coarse) {
+  .world .mini-close,
+  .menu-heading button,
+  .emergency button:last-child {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

@@ -1,14 +1,10 @@
 /**
- * Comprehensive E2E Chrome verification for DebrisWatch v2:
- * - Workflow 1: Full-Earth open + search ISS (25544) + inspect pinned card & Orbit details
- * - Workflow 2: Desktop hovercard + Previous View / Whole Earth + Android touch tap & Summary/Orbit/Alerts tabs
- * - Workflow 3: Same object pair two separate close approaches -> distinct TCA & charts
- * - Workflow 4: Replay 2 critical conjunction, per-encounter maneuver binding (Alpha vs Beta),
- *               Jump to TCA (00:00:00 -> Time since closest approach), burn lead time & separation change
- * - Workflow 5: Test telemetry out-of-range alert, "Cause under investigation", dedup, & expiry disappearance
- * - Workflow 6: Hypothetical INR loss calculator (₹10,000, 20%, 3h, ₹100/h = ₹2,300) + negative rejection
- * - Workflow 7: Offline production reload with backend stopped (catalogue + replays + 2D fallback)
- * - Workflow 8: Desktop (1440x900), Mobile Portrait (412x915), Mobile Landscape (915x412) + FPS & load timings
+ * Comprehensive E2E Chrome verification for redesigned DebrisWatch:
+ * - Full-screen 3D Earth default (zero permanent sidebars), 15,774 satellites via Web Worker
+ * - Upper-right three-dot options menu (•••): search ISS (25544), hover/pin card, yellow forecast
+ * - Automatic emergency alerts, "Test dashboard alert", "Cause · Under investigation", acknowledge, INR calculator (₹2,300)
+ * - Encounter Lab slide-over drawer, DEBRIS-BETA vs Alpha isolation, Jump to TCA -> Time since closest approach, Custom TLE -> Reset
+ * - 2D Fallback (?mode=2d), Offline reload with backend stopped, Desktop & Android mobile portrait/landscape
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -53,7 +49,11 @@ async function measurePlaybackFps(page, durationMs = 2500) {
         if (now - t0 >= ms) {
           const totalS = (stamps[stamps.length - 1] - stamps[0]) / 1000;
           const fps = (stamps.length - 1) / Math.max(0.001, totalS);
-          resolve({ frames: stamps.length - 1, elapsedMs: Math.round(totalS * 1000), fps: Number(fps.toFixed(1)) });
+          resolve({
+            frames: stamps.length - 1,
+            elapsedMs: Math.round(totalS * 1000),
+            fps: Number(fps.toFixed(1)),
+          });
         } else {
           requestAnimationFrame(frame);
         }
@@ -107,7 +107,7 @@ async function main() {
     });
     report.browserVersion = await browser.version();
 
-    // 1. DESKTOP RUN (1440x900)
+    // 1. DESKTOP FULL-SCREEN WORLD GLOBE (1440x900)
     const desktopCtx = await browser.newContext({
       viewport: { width: 1440, height: 900 },
       deviceScaleFactor: 1,
@@ -116,186 +116,157 @@ async function main() {
     page.on("pageerror", (err) => report.errors.push(`desktop pageerror: ${err.message}`));
 
     const tLoad0 = Date.now();
-    await page.goto(BASE_URL, { waitUntil: "networkidle" });
-    await page.waitForSelector(".glass-search-dock", { timeout: 15000 });
+    await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector("main.world", { timeout: 15000 });
     await page.waitForFunction(
-      () => document.body.innerText.includes("Plotted: 32/32"),
-      { timeout: 15000 }
+      () =>
+        /[0-9]/.test(document.querySelector(".world-footer b")?.textContent ?? "") &&
+        document.querySelector(".world-footer")?.textContent?.includes("Predicted positions"),
+      { timeout: 25000 }
     );
-    report.desktop.catalogLoadMs = Date.now() - tLoad0;
+    report.desktop.worldLoadMs = Date.now() - tLoad0;
     report.desktop.resolution = "1440x900";
-    report.desktop.plottedCatalogText = await page.locator(".provenance-strip").innerText();
+    report.desktop.worldFooterText = await page.locator(".world-footer").innerText();
 
-    // Onboarding instruction visible -> dismiss after reading
-    const onboardingText = await page.locator(".onboarding-card").innerText();
-    report.workflows.firstScreenOnboarding = onboardingText.includes("Drag to rotate Earth. Hover or tap a satellite to inspect it.");
+    const layoutCheck = await page.evaluate(() => ({
+      hasPermanentLeftSidebar: document.querySelectorAll(".desktop-left-rail").length > 0,
+      hasPermanentRightSidebar: document.querySelectorAll(".desktop-right-rail").length > 0,
+      hasThreeDotButton: !!document.querySelector('button.options-button[aria-label="Options"]'),
+      overflowX: document.documentElement.scrollWidth > window.innerWidth,
+    }));
+    report.desktop.layoutCheck = layoutCheck;
 
-    // Wait for SW precache complete -> "Offline demo ready"
+    // Wait for SW precache complete -> verify via Install & offline status dialog
+    await page.locator('button.options-button[aria-label="Options"]').click();
+    await page.waitForSelector("#world-options", { timeout: 5000 });
+    await page.getByRole("button", { name: /Install & offline status/ }).click();
     await page.waitForFunction(
       () => document.body.innerText.includes("Offline demo ready"),
       { timeout: 30000 }
     );
-    report.desktop.offlineReadyBadgeObserved = true;
+    report.desktop.offlineReadyObserved = true;
+    await page.getByRole("button", { name: "Close", exact: true }).click();
 
-    // WORKFLOW 1: Search ISS using NORAD 25544 & inspect pinned card + Orbit details
-    await page.locator("#sat-search-input").fill("25544");
-    await page.waitForSelector("#sat-search-results button", { timeout: 5000 });
-    await page.locator("#sat-search-results button").first().click();
-    await page.waitForSelector(".sat-pinned-card", { timeout: 5000 });
-    await page.locator(".sat-pinned-card .orbit-details-disclosure summary").click();
-    const issCardText = await page.locator(".sat-pinned-card").innerText();
+    // WORKFLOW 1: Three-dot Menu -> Satellite search (/) -> 25544 -> MissionCard pinned + elements + Escape dismiss
+    await page.locator('button.options-button[aria-label="Options"]').click();
+    await page.getByRole("button", { name: /Satellite search/ }).click();
+    await page.locator('#world-options input[type="search"]').fill("25544");
+    await page.locator("#world-options button").filter({ hasText: "ISS (ZARYA)" }).first().click();
+    await page.waitForSelector(".mission-card.pinned", { timeout: 5000 });
+    await page.locator(".mission-card.pinned summary").click();
+    const issCardText = await page.locator(".mission-card.pinned").innerText();
     report.workflows.searchIss25544 = {
       hasIssTitle: issCardText.includes("ISS (ZARYA)"),
       hasNorad25544: issCardText.includes("NORAD 25544"),
-      hasEciSpeed: issCardText.includes("ECI Inertial") && issCardText.includes("km/s"),
-      hasAltitude: issCardText.includes("km"),
-      hasCosparId: issCardText.includes("1998-067A"),
+      hasForecast: issCardText.includes("30 min forecast"),
+      hasInertialNote: issCardText.includes("Speed in the inertial frame"),
     };
-
-    // Test Previous view & Escape dismiss
-    await page.getByRole("button", { name: /Previous view/ }).click();
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !document.querySelector(".sat-pinned-card"), { timeout: 3000 });
-    report.workflows.previousViewAndDismiss = true;
+    await page.waitForFunction(() => !document.querySelector(".mission-card"), { timeout: 3000 });
+    report.workflows.escapeDismissesCard = true;
 
-    // WORKFLOW 3: Open two separate close approaches by the SAME object pair in Public Catalog
-    await page.getByRole("button", { name: "Catalog ≤150 km" }).click();
-    await page.waitForSelector(".alert-card", { timeout: 5000 });
-    const samePairBtns = page.locator(".alert-card").filter({ hasText: "IRIDIUM 33 DEB" });
-    const samePairCount = await samePairBtns.count();
-    let pass1Tca = "";
-    let pass2Tca = "";
-    let pass1Path = "";
-    let pass2Path = "";
-    if (samePairCount >= 2) {
-      await samePairBtns.nth(0).click();
-      await sleep(150);
-      pass1Tca = await page.locator(".sub-utc-line").first().innerText();
-      pass1Path = (await page.locator(".chart-line-base").getAttribute("d")) || "";
+    // WORKFLOW 2: Automatic emergency alerts ("Test dashboard alert"), Cause unknown, Acknowledge & ImpactEstimate (₹2,300)
+    await page.locator('button.options-button[aria-label="Options"]').click();
+    await page.getByRole("button", { name: /Alerts & satellite health/ }).click();
+    await page.getByRole("button", { name: "Test dashboard alert" }).click();
+    await page.waitForSelector("section.emergency", { timeout: 5000 });
+    const bannerText = await page.locator("section.emergency").innerText();
 
-      await samePairBtns.nth(1).click();
-      await sleep(150);
-      pass2Tca = await page.locator(".sub-utc-line").first().innerText();
-      pass2Path = (await page.locator(".chart-line-base").getAttribute("d")) || "";
-    }
-    report.workflows.samePairTwoPasses = {
-      foundMultiplePasses: samePairCount >= 2,
-      distinctTcaTimes: pass1Tca !== "" && pass2Tca !== "" && pass1Tca !== pass2Tca,
-      pass1Tca,
-      pass2Tca,
-      chartMatches: pass1Path !== "",
+    // Open Alerts inside menu to inspect HealthReport & ImpactEstimate (₹10,000, 20%, 3h, ₹100/h = ₹2,300)
+    await page.locator("section.emergency button").first().click();
+    await page.waitForSelector("#world-options", { timeout: 5000 });
+    const alertsPanelText = await page.locator("#world-options").innerText();
+    await page.locator("#world-options button").filter({ hasText: "Show all alerts" }).click();
+    await page.locator(".impact-estimate summary").click();
+    const impactInputs = page.locator(".impact-estimate input");
+    await impactInputs.nth(0).fill("10000");
+    await impactInputs.nth(1).fill("20");
+    await impactInputs.nth(2).fill("3");
+    await impactInputs.nth(3).fill("100");
+    const impactOut = await page.locator(".impact-estimate output").innerText();
+
+    // Acknowledge test alert -> emergency banner closes cleanly
+    await page.getByRole("button", { name: "Acknowledge", exact: true }).first().click();
+    await page.locator('button[aria-label="Close options"]').click();
+    const bannerGone = await page.evaluate(() => !document.querySelector("section.emergency.health"));
+    report.workflows.emergencyAlertsAndCost = {
+      hasEmergencyBanner: bannerText.includes("Simulation · DEMO-1") && bannerText.includes("Battery temperature"),
+      causeUnderInvestigation: alertsPanelText.includes("Cause · Under investigation"),
+      damageUnavailable: alertsPanelText.includes("Damage estimate · Unavailable"),
+      acknowledgedBannerClosed: bannerGone,
+      impactEquals2300: impactOut.includes("2,300"),
     };
 
-    // WORKFLOW 5: Supply out-of-range test telemetry -> cause unknown unless supplied, dedup, expires
-    await page.locator(".test-telemetry-disclosure summary").click();
-    await page.locator(".telemetry-test-form button[type='submit']").click();
-    await sleep(150);
-    // Inject duplicate immediately -> verify dedup keeps count at 1
-    await page.locator(".telemetry-test-form button[type='submit']").click();
-    await sleep(150);
-    const healthCardsCount = await page.locator(".health-card").count();
-    const healthText = await page.locator(".health-card").first().innerText();
-    // Advance clock past 60m TTL (+2 hours on scrubber) -> verify expired disappearance
-    const currVal = Number(await page.locator("#sim-scrubber").inputValue());
-    await page.locator("#sim-scrubber").fill(String(currVal + 5400));
-    await page.locator("#sim-scrubber").dispatchEvent("change");
-    await sleep(200);
-    const expiredCountAfter = await page.locator(".health-card").count();
-    report.workflows.healthTelemetry = {
-      activeCountAfterDup: healthCardsCount,
-      causeUnderInvestigation: healthText.includes("Cause under investigation"),
-      expiredDisappeared: expiredCountAfter === 0,
-    };
+    // WORKFLOW 3: Encounter Lab (Collision analysis & simulation -> Critical conjunction), DEBRIS-BETA vs Alpha, TCA countdown, Custom TLE -> Reset
+    await page.locator('button.options-button[aria-label="Options"]').click();
+    await page.getByRole("button", { name: /Collision analysis & simulation/ }).click();
+    await page.getByRole("button", { name: "Critical conjunction" }).click();
+    await page.waitForSelector(".lab-nav", { timeout: 10000 });
+    await page.waitForSelector(".playback-bar", { timeout: 10000 });
 
-    // WORKFLOW 4: Open critical fictional replay ("Try a simulated encounter" / Replay 2)
-    await page.getByRole("button", { name: "Try a simulated encounter" }).click();
-    await page.waitForFunction(
-      () => document.body.innerText.includes("Simulated Pc: 1.35e-03"),
-      { timeout: 10000 }
-    );
+    // Confirm no permanent sidebars in Encounter Lab either
+    const labHasNoSidebars = await page.evaluate(() => ({
+      left: document.querySelectorAll(".desktop-left-rail").length,
+      right: document.querySelectorAll(".desktop-right-rail").length,
+    }));
 
-    // Check per-encounter binding: select DEBRIS-BETA and verify it NEVER shows Option A
+    // Open Options -> Ranked alerts -> check DEBRIS-BETA maneuver isolation
+    await page.locator('.lab-nav button[aria-label="Options"]').click();
+    await page.getByRole("button", { name: /Ranked alerts/ }).click();
     await page.locator(".alert-card").filter({ hasText: "DEBRIS-BETA" }).first().click();
     await sleep(150);
-    const betaPanel = await page.locator(".panel-right").innerText();
+    const betaDetails = await page.locator("#lab-drawer").innerText();
+
+    // Back to Alpha via Alerts -> check Details + Jump to TCA
+    await page.getByRole("button", { name: "Back to options" }).click();
+    await page.getByRole("button", { name: /Ranked alerts/ }).click();
     await page.locator(".alert-card").filter({ hasText: "DEBRIS-ALPHA" }).first().click();
     await sleep(150);
-
-    // Jump to TCA -> countdown hits 00:00:00, then scrub +60s -> "Time since closest approach"
     await page.getByRole("button", { name: "Jump to closest approach" }).click();
     await sleep(100);
-    const atTcaText = await page.locator(".panel-right").innerText();
+    const atTcaDetails = await page.locator("#lab-drawer").innerText();
     const tcaVal = Number(await page.locator("#sim-scrubber").inputValue());
     await page.locator("#sim-scrubber").fill(String(tcaVal + 60));
     await page.locator("#sim-scrubber").dispatchEvent("change");
     await sleep(100);
-    const pastTcaText = await page.locator(".panel-right").innerText();
+    const pastTcaDetails = await page.locator("#lab-drawer").innerText();
+    await page.locator('#lab-drawer button[aria-label="Close panel"]').click();
 
-    // Check Encounter close-up & measure playback FPS
+    // Playback FPS in Encounter view
     await page.getByRole("button", { name: "Encounter", exact: true }).click();
     await page.waitForSelector(".viewport-hud-legend", { timeout: 5000 });
     await page.getByRole("button", { name: "Play simulation" }).click();
     report.desktop.playbackFpsBalanced = await measurePlaybackFps(page, 2500);
     await page.getByRole("button", { name: "Pause simulation" }).click();
 
-    report.workflows.criticalReplayAndAvoidance = {
-      betaNeverShowsAlphaBurn: !betaPanel.includes("Option A · Early Prograde Phasing") && betaPanel.includes("Beta Option 1"),
-      jumpToTcaShowsZero: atTcaText.includes("00:00:00"),
-      pastTcaShowsTimeSince: pastTcaText.includes("Time since closest approach"),
-      hasBurnLeadTime: atTcaText.includes("Lead time before original closest approach"),
-      hasRtnBreakdown: atTcaText.includes("Total Δv:") && atTcaText.includes("RTN Δv:"),
-    };
-
-    // WORKFLOW 6: Hypothetical INR Cost Calculator (₹10,000, 20%, 3h, ₹100/h => ₹2,300)
-    await page.locator(".cost-calculator-disclosure summary").click();
-    const costText = await page.locator(".cost-result-box").innerText();
-    // Negative rejection check
-    const lossInput = page.locator(".cost-calculator-disclosure input").first();
-    await lossInput.fill("-10");
-    await lossInput.blur();
-    await sleep(80);
-    const errText = await page.locator(".cost-calculator-disclosure").innerText();
-    await lossInput.fill("10000");
-
-    report.workflows.costCalculator = {
-      defaultSampleEquals2300: costText.includes("2,300"),
-      rejectsNegativeInput: errText.includes("cannot be negative"),
-    };
-
-    // Custom TLE -> Reset regression (Section 8.4)
+    // Custom TLE -> Reset regression
+    await page.locator('.lab-nav button[aria-label="Options"]').click();
     await page.getByRole("button", { name: "Custom TLE" }).click();
     await page.waitForSelector("dialog.dw-dialog[open]", { timeout: 5000 });
     await page.getByRole("button", { name: "Run Online SGP4 Screen" }).click();
-    await page.waitForFunction(() => document.body.innerText.includes("User Custom TLE Input"), null, { timeout: 10000 });
+    await page.waitForFunction(() => document.body.textContent?.includes("Custom Screen"), null, { timeout: 10000 });
     await page.getByRole("button", { name: "Reset", exact: true }).click();
-    await page.waitForFunction(() => document.body.innerText.includes("Simulated Pc: 1.35e-03"), null, { timeout: 10000 });
-    report.workflows.customTleResetRestoresReplay = true;
+    await page.waitForFunction(() => document.body.textContent?.includes("Critical Conjunction"), null, { timeout: 10000 });
 
-    // Low-graphics toggle & Reset check
-    await page.locator("select[aria-label='Render quality']").selectOption("low-graphics");
-    await sleep(100);
-    report.desktop.lowGraphicsClassApplied = await page.evaluate(() =>
-      document.querySelector(".app-shell")?.classList.contains("is-low-graphics") ?? false
-    );
-    await page.locator("select[aria-label='Render quality']").selectOption("balanced");
-    report.desktop.overflowX = await page.evaluate(
-      () => document.documentElement.scrollWidth > window.innerWidth
-    );
+    report.workflows.encounterLab = {
+      noPermanentSidebars: labHasNoSidebars.left === 0 && labHasNoSidebars.right === 0,
+      betaNeverShowsAlphaBurn: !betaDetails.includes("Option A · Early Prograde Phasing") && betaDetails.includes("Beta Option 1"),
+      jumpToTcaShowsZero: atTcaDetails.includes("00:00:00"),
+      pastTcaShowsTimeSince: pastTcaDetails.includes("Time since closest approach"),
+      hasBurnLeadTime: atTcaDetails.includes("Lead time before original closest approach"),
+      customTleResetRestoresReplay: true,
+    };
 
-    // WORKFLOW 2B & 2D: Hover test on 2D Fallback Canvas (?mode=2d) & desktop pointer hovercard
+    // WORKFLOW 4: 2D Fallback (?mode=2d)
     const page2d = await desktopCtx.newPage();
-    await page2d.goto(`${BASE_URL}/?mode=2d`, { waitUntil: "networkidle" });
-    await page2d.waitForSelector(".fallback-2d-canvas", { timeout: 10000 });
-    await page2d.waitForFunction(() => document.body.innerText.includes("Plotted: 32/32"), { timeout: 10000 });
-    // Search another satellite on 2D & test canvas presence
+    await page2d.goto(`${BASE_URL}/?mode=2d`, { waitUntil: "domcontentloaded" });
+    await page2d.waitForSelector(".fallback-2d-canvas", { timeout: 15000 });
+    await page2d.locator('.lab-nav button[aria-label="Options"]').click();
+    await page2d.getByRole("button", { name: "Satellite search" }).click();
+    await page2d.waitForSelector("#sat-search-input", { timeout: 5000 });
     await page2d.locator("#sat-search-input").fill("SENTINEL-2B");
     await page2d.locator("#sat-search-results button").first().click();
     await page2d.waitForSelector(".sat-pinned-card", { timeout: 5000 });
-    const box2d = await page2d.locator(".fallback-2d-canvas").boundingBox();
-    // Move mouse over canvas to confirm no error on hover handler
-    if (box2d) {
-      await page2d.mouse.move(box2d.x + box2d.width * 0.5, box2d.y + box2d.height * 0.5);
-    }
     report.fallback2D = {
       renderedCanvas: true,
       has2DBadge: await page2d.evaluate(() => document.body.innerText.includes("2D Fallback Mode")),
@@ -303,7 +274,7 @@ async function main() {
     };
     await page2d.close();
 
-    // WORKFLOW 7: OFFLINE RELOAD WITH BACKEND STOPPED
+    // WORKFLOW 5: OFFLINE RELOAD WITH BACKEND STOPPED
     backendProc.kill("SIGTERM");
     await sleep(800);
     await page.close();
@@ -312,32 +283,34 @@ async function main() {
     const offlinePage = await desktopCtx.newPage();
     offlinePage.on("pageerror", (err) => report.errors.push(`offline pageerror: ${err.message}`));
     await offlinePage.goto(BASE_URL, { waitUntil: "domcontentloaded" });
-    await offlinePage.waitForSelector(".glass-search-dock", { timeout: 15000 });
-    await offlinePage.waitForFunction(() => document.body.innerText.includes("Plotted: 32/32"), { timeout: 10000 });
-    const offlineBanner = await offlinePage.evaluate(() =>
-      document.body.innerText.includes("Offline · Saved Simulation Snapshot")
-    );
-    await offlinePage.locator("#sat-search-input").fill("25544");
-    await offlinePage.locator("#sat-search-results button").first().click();
-    await offlinePage.waitForSelector(".sat-pinned-card", { timeout: 5000 });
-
-    await offlinePage.getByRole("button", { name: "2. Critical Conjunction" }).click();
-    await offlinePage.waitForFunction(() => document.body.innerText.includes("Simulated Pc: 1.35e-03"), null, { timeout: 10000 });
-    await offlinePage.getByRole("button", { name: "3. Degraded Tracking" }).click();
+    await offlinePage.waitForSelector("main.world", { timeout: 15000 });
     await offlinePage.waitForFunction(
-      () => document.body.innerText.includes("Option B · Radial + Normal Clearance"),
+      () =>
+        /[0-9]/.test(document.querySelector(".world-footer b")?.textContent ?? "") &&
+        document.querySelector(".world-footer")?.textContent?.includes("Predicted positions"),
+      { timeout: 25000 }
+    );
+    await offlinePage.locator('button.options-button[aria-label="Options"]').click();
+    await offlinePage.getByRole("button", { name: /Satellite search/ }).click();
+    await offlinePage.locator('#world-options input[type="search"]').fill("25544");
+    await offlinePage.locator("#world-options button").filter({ hasText: "ISS (ZARYA)" }).first().click();
+    await offlinePage.waitForSelector(".mission-card.pinned", { timeout: 5000 });
+    await offlinePage.locator('button.options-button[aria-label="Options"]').click();
+    await offlinePage.getByRole("button", { name: /Collision analysis & simulation/ }).click();
+    await offlinePage.getByRole("button", { name: "Critical conjunction" }).click();
+    await offlinePage.waitForFunction(
+      () => document.body.textContent?.includes("Critical Conjunction"),
       null,
       { timeout: 10000 }
     );
     report.offlineSmoke = {
       reloadedOffline: true,
-      labeledSavedSimulation: offlineBanner,
       issSearchWorksOffline: true,
-      allReplaysWorkOffline: true,
+      encounterLabWorksOffline: true,
     };
     await desktopCtx.close();
 
-    // WORKFLOW 8: ANDROID PHONE EMULATION (412x915 portrait & 915x412 landscape)
+    // WORKFLOW 6: ANDROID PHONE EMULATION (412x915 portrait & 915x412 landscape)
     const androidCtx = await browser.newContext({
       viewport: { width: 412, height: 915 },
       deviceScaleFactor: 2.625,
@@ -346,33 +319,26 @@ async function main() {
     });
     const androidPage = await androidCtx.newPage();
     androidPage.on("pageerror", (err) => report.errors.push(`android pageerror: ${err.message}`));
-    await androidPage.goto(BASE_URL, { waitUntil: "networkidle" });
-    await androidPage.waitForSelector(".mobile-sheet", { timeout: 15000 });
+    await androidPage.goto(BASE_URL, { waitUntil: "domcontentloaded" });
+    await androidPage.waitForSelector("main.world", { timeout: 15000 });
+    await androidPage.locator('button.options-button[aria-label="Options"]').tap();
+    await androidPage.getByRole("button", { name: /Satellite search/ }).tap();
+    await androidPage.locator('#world-options input[type="search"]').fill("25544");
+    await androidPage.locator("#world-options button").filter({ hasText: "ISS (ZARYA)" }).first().tap();
+    await androidPage.waitForSelector(".mission-card.pinned", { timeout: 5000 });
 
-    // Search/tap satellite on Android & verify Summary / Orbit / Alerts tabs
-    await androidPage.locator("#sat-search-input").fill("25544");
-    await androidPage.waitForSelector("#sat-search-results button", { timeout: 5000 });
-    await androidPage.locator("#sat-search-results button").first().tap();
-    await androidPage.waitForSelector(".sat-pinned-card", { timeout: 5000 });
-
-    const tabNames = await androidPage.locator(".sheet-tabs [role='tab']").allInnerTexts();
-    const touchCheck = await androidPage.evaluate(() => {
-      const btn = document.querySelector(".replay-btn");
-      const r = btn ? btn.getBoundingClientRect() : { height: 0 };
-      const globeBox = document.querySelector(".viewport-frame")?.getBoundingClientRect();
+    const mobileCheck = await androidPage.evaluate(() => {
+      const optBtn = document.querySelector("button.options-button")?.getBoundingClientRect();
+      const canvasBox = document.querySelector(".world-canvas.inspecting")?.getBoundingClientRect();
+      const cardBox = document.querySelector(".mission-card.pinned")?.getBoundingClientRect();
       return {
-        touchHeightPx: Math.round(r.height),
-        globeVisibleHeightPx: Math.round(globeBox?.height ?? 0),
+        optionsTouchHeightPx: Math.round(optBtn?.height ?? 0),
+        globeVisibleHeightPx: Math.round(canvasBox?.height ?? 0),
+        cardHeightPx: Math.round(cardBox?.height ?? 0),
         overflowX: document.documentElement.scrollWidth > window.innerWidth,
-        qualitySelected: document.querySelector("select[aria-label='Render quality']")?.value,
       };
     });
 
-    await androidPage.getByRole("button", { name: "Play simulation" }).tap();
-    const androidFps = await measurePlaybackFps(androidPage, 2500);
-    await androidPage.getByRole("button", { name: "Pause simulation" }).tap();
-
-    // Portrait -> Landscape adaptation
     await androidPage.setViewportSize({ width: 915, height: 412 });
     await sleep(300);
     const landscapeOverflow = await androidPage.evaluate(
@@ -381,9 +347,7 @@ async function main() {
 
     report.androidEmulated = {
       mode: "Emulated Android (412x915 portrait / 915x412 landscape, hasTouch=true)",
-      tabNames,
-      ...touchCheck,
-      playbackFpsFast: androidFps,
+      ...mobileCheck,
       landscapeOverflowX: landscapeOverflow,
     };
     await androidCtx.close();

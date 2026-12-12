@@ -172,6 +172,10 @@ export async function checkOfflineCacheReady(): Promise<boolean> {
         "/index.html",
         "/manifest.webmanifest",
         "/icons/icon-192.png",
+        "/earth.jpg",
+        "/data/mission-types.json",
+        "/data/world-catalog.json",
+        "/data/world-events.json",
         "/data/offline-bundle.v1.json",
         "/cesium/Assets/Textures/NaturalEarthII/tilemapresource.xml",
       ];

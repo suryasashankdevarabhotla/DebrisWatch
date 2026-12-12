@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { runCustomTLEScreening } from "../engine/client";
+import { importTle } from "../engine/importTle";
 import type { OfflineCacheStatus } from "../engine/client";
 import type { ScenarioSimulationResult } from "../types/api";
 
@@ -31,6 +32,7 @@ export function Dialogs({
   const [secText, setSecText] = useState(SAMPLE_SEC);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [importNote, setImportNote] = useState("");
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -69,8 +71,31 @@ export function Dialogs({
     const dlg = dialogRef.current;
     if (dlg) dlg.returnValue = "";
     setErrorMsg(null);
+    setImportNote("");
     onClose();
   };
+
+  async function loadTle(file: File) {
+    setErrorMsg(null);
+    setImportNote("");
+    try {
+      if (file.size > 2 * 1024 * 1024) {
+        throw Error("Select a TLE file of 2 MB or less.");
+      }
+      const { first, rest, count } = importTle(await file.text());
+      setPrimName(first.name);
+      setPrimL1(first.a);
+      setPrimL2(first.b);
+      setSecText(rest);
+      setImportNote(
+        count === 1
+          ? "Primary loaded. Paste a second object below to compare."
+          : `${count} objects loaded. Review them before screening.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Unable to read TLE file.");
+    }
+  }
 
   const handleSubmitCustom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,7 +190,10 @@ export function Dialogs({
               <strong>Collision Probability:</strong> 2D Encounter B-Plane integral (Foster 1992 / Alfano 2005) labeled <em>Simulated Pc</em>; public TLE events strictly show <em>Pc unavailable</em>.
             </li>
             <li>
-              <strong>3D Globe &amp; Earth Imagery:</strong> CesiumJS (Apache-2.0) with locally bundled Natural Earth II imagery tiles (Tom Patterson, Public Domain) — zero live imagery or tokens required.
+              <strong>3D Globe &amp; Earth Imagery:</strong> CesiumJS (Apache-2.0) with locally bundled Natural Earth II imagery tiles (Tom Patterson, Public Domain) and NASA Earth Observatory Blue Marble (via three-globe) — zero map tokens required.
+            </li>
+            <li>
+              <strong>Mission Role Data:</strong> Adapted from Jonathan McDowell’s GCAT Payload Catalog (CC BY) and CelesTrak SOCRATES.
             </li>
             <li>
               <strong>Web Engineering:</strong> React, TypeScript, Vite, and Modern Web Guidance UI accessibility &amp; caching patterns.
@@ -187,6 +215,22 @@ export function Dialogs({
             <strong>Pc unavailable</strong> and Screening Priority.
           </p>
           <form onSubmit={(e) => void handleSubmitCustom(e)} className="tle-form">
+            <label htmlFor="tle-file">Import .tle or .txt file</label>
+            <input
+              id="tle-file"
+              type="file"
+              accept=".tle,.txt,.3le,text/plain"
+              disabled={loading}
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = "";
+                if (file) void loadTle(file);
+              }}
+            />
+            <small>
+              The first object is the primary; additional objects are compared with it. Sent to your backend only on submit.
+            </small>
+            {importNote && <p role="status">{importNote}</p>}
             <label htmlFor="custom-prim-name">Primary Object Name</label>
             <input
               id="custom-prim-name"

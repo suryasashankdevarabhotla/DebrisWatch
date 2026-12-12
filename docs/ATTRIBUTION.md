@@ -7,7 +7,9 @@ DebrisWatch is built exclusively for **civilian orbital safety education and col
 | Asset | Source & Attribution | License / Terms | Usage in DebrisWatch |
 | :--- | :--- | :--- | :--- |
 | **Public Orbital Catalog Snapshot** | CelesTrak GP Public Catalog (`https://celestrak.org`), snapshot fetched `2026-12-06T06:07:30Z` | Publicly distributed GP element sets with attribution | `backend/data/public_tle_snapshot.tle` (32 free-flying & reference LEO payloads, rocket bodies, and debris from stations, weather, resource, Cosmos 2251, Fengyun 1C, Iridium 33, Cosmos 1408, and SL-16 R/B groups) |
-| **Earth Base Imagery (3D & 2D)** | Natural Earth II shaded relief & bathymetry (Tom Patterson, `naturalearthdata.com`), bundled via CesiumJS | Public Domain | Locally bundled under `/cesium/Assets/Textures/NaturalEarthII` (`tilemapresource.xml` + levels 0–2); zero live map servers or tokens required |
+| **Earth Base Imagery (3D & 2D)** | Natural Earth II shaded relief & bathymetry (Tom Patterson, `naturalearthdata.com`), bundled via CesiumJS; Blue Marble (`/earth.jpg`), NASA Earth Observatory (via three-globe) | Public Domain | Locally bundled under `/cesium/Assets/Textures/NaturalEarthII` (`tilemapresource.xml` + levels 0–2) and `/earth.jpg`; zero live map servers or tokens required |
+| **Full Active Catalog & SOCRATES Feed** | CelesTrak Active GP OMM JSON (`15,774` records) & SOCRATES screening CSV (`2026-12-11 UTC`) | Publicly distributed orbital screening feeds with attribution | `frontend/public/data/world-catalog.json` & `world-events.json`, dynamically refreshed when online with snapshot fallback |
+| **Mission Role Classifications** | Jonathan McDowell's [General Catalog of Artificial Space Objects (GCAT)](https://planet4589.org/space/gcat/) (`psatcat.tsv`, snapshot `2026-12-11`) | CC BY | `frontend/public/data/mission-types.json` general role descriptions on world hover/pinned cards |
 
 ## Open-Source Libraries & Guidance
 
