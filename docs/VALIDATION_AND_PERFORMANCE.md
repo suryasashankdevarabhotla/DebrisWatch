@@ -69,10 +69,10 @@ Key added verification modules:
 - `dist/assets/world.worker-*.js`: `20.67 kB`
 - `dist/assets/orbitWorker-*.js`: `23.91 kB`
 - `dist/assets/globalScreening.worker-*.js`: `26.69 kB`
-- `dist/assets/index-*.css`: `74.43 kB` (gzip `17.17 kB`)
-- `dist/assets/index-*.js`: `308.76 kB` + `515.31 kB` (gzip `168.87 kB`)
+- `dist/assets/index-*.css`: `75.24 kB` (gzip `17.31 kB`)
+- `dist/assets/index-*.js`: `308.76 kB` + `515.21 kB` (gzip `168.88 kB`)
 - `dist/assets/cesium-*.js`: `4,258.45 kB` (gzip `1,144.17 kB`)
-- Service worker precache manifest (`dist/sw.js`): **426 entries** (`debriswatch-v1-075947b227f8`, including `offline-bundle.v1.json` `12,854.0 KB` and `master-bundle.v1.json` `31.5 KB`).
+- Service worker precache manifest (`dist/sw.js`): **426 entries** (`debriswatch-v1-84cdfd3565bb`, including `offline-bundle.v1.json` `12,854.0 KB` and `master-bundle.v1.json` `31.5 KB`).
 
 ### Master Chrome E2E & Offline Verification (`scripts/master_e2e_verify.mjs`, `2026-12-17T09:13:17Z`)
 

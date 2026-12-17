@@ -298,7 +298,7 @@ export function useMasterGlobeOverlays(props: MasterOverlayProps): void {
           color: C.Color.fromCssColorString("#06b6d4"),
           outlineColor: C.Color.WHITE,
           outlineWidth: 2,
-          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          disableDepthTestDistance: 0,
         },
         label: {
           text: "Point Nemo (Geographic Reference Only)",
@@ -309,7 +309,7 @@ export function useMasterGlobeOverlays(props: MasterOverlayProps): void {
           showBackground: true,
           backgroundColor: C.Color.fromCssColorString("#09101d").withAlpha(0.84),
           pixelOffset: new C.Cartesian2(0, -18),
-          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          disableDepthTestDistance: 0,
         },
       });
     }
@@ -326,7 +326,7 @@ export function useMasterGlobeOverlays(props: MasterOverlayProps): void {
             color: C.Color.fromCssColorString("#a855f7"),
             outlineColor: C.Color.fromCssColorString("#f3e8ff"),
             outlineWidth: 1.5,
-            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+            disableDepthTestDistance: 0,
           },
           label: {
             text: `${rig.name}`,
@@ -338,7 +338,7 @@ export function useMasterGlobeOverlays(props: MasterOverlayProps): void {
             backgroundColor: C.Color.fromCssColorString("#09101d").withAlpha(0.78),
             pixelOffset: new C.Cartesian2(0, 14),
             distanceDisplayCondition: new C.DistanceDisplayCondition(0, 7_500_000),
-            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+            disableDepthTestDistance: 0,
           },
         });
       }
