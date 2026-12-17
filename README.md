@@ -129,6 +129,8 @@ node scripts\perf_e2e_verify.mjs
 
 ## Documentation Index
 
+- [**Start Here (Windows Launch & Re-entry Walkthrough)**](START_HERE.md)
+- [Re-entry & Ground Exposure Model & Limitations](docs/REENTRY.md)
 - [60-Second Judge Demonstration Script](docs/JUDGE_DEMO_60SEC.md)
 - [Architecture & Mermaid Diagram](docs/ARCHITECTURE.md)
 - [Validation & Performance Report](docs/VALIDATION_AND_PERFORMANCE.md)

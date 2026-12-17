@@ -9,6 +9,7 @@ import { HeaderBar } from "./components/HeaderBar";
 import { PlaybackBar } from "./components/PlaybackBar";
 import { SatelliteHoverCard, SatellitePinnedCard } from "./components/SatelliteCard";
 import { SearchDock } from "./components/SearchDock";
+import { useIncidents } from "./components/IncidentMonitor";
 import { WorldGlobe } from "./components/WorldGlobe";
 import {
   type DataOrigin,
@@ -75,6 +76,10 @@ export function App() {
   const [scenario, setScenario] = useState<ScenarioSimulationResult | null>(null);
   const [dataOrigin, setDataOrigin] = useState<DataOrigin>("online-api");
   const [loadingError, setLoadingError] = useState<string | null>(null);
+  const { problem } = useIncidents();
+  useEffect(() => {
+    problem("lab", !!loadingError && !world);
+  }, [problem, loadingError, world]);
   const [switchLatencyMs, setSwitchLatencyMs] = useState<number>(0);
 
   const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);

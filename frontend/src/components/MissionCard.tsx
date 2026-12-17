@@ -1,3 +1,5 @@
+import { palette, type Group } from "../engine/categories";
+import { KeyDot } from "./CategoryMenu";
 import { useEffect, useRef, type CSSProperties } from "react";
 import { Cartographic, Cartesian3, Math as Geo } from "cesium";
 import type { Satellite, Frame } from "../engine/world";
@@ -107,6 +109,7 @@ function describe(s: Satellite, code?: string) {
 
 export function MissionCard({
   sat,
+  group,
   code,
   frame,
   index,
@@ -118,6 +121,7 @@ export function MissionCard({
   preferLeft,
 }: {
   sat: Satellite;
+  group: Group;
   code?: string;
   frame: Frame | null;
   index: number;
@@ -154,7 +158,18 @@ export function MissionCard({
     observer.observe(el);
     return () => observer.disconnect();
   }, [anchor, pinned, preferLeft]);
-  const [description, goal] = describe(sat, code);
+  const [description, goal] =
+    group === "agriculture"
+      ? [
+          "Earth observation",
+          "Monitor crops, vegetation and land use with multispectral imagery.",
+        ]
+      : group === "mapping" && code === "IMG"
+        ? [
+            "Cartographic imaging",
+            "Map terrain, infrastructure and changing land use.",
+          ]
+        : describe(sat, code);
   const offset = index * 3;
   const geo =
     frame && Number.isFinite(frame.xyz[offset])
@@ -193,7 +208,17 @@ export function MissionCard({
         NORAD {sat.NORAD_CAT_ID} · {sat.OBJECT_ID}
       </div>
       <h2>{sat.OBJECT_NAME}</h2>
-      <b>{description}</b>
+      <div className="group-name">
+        <KeyDot group={group} />
+        {palette[group][0]}
+      </div>
+      {group === "inactive" && (
+        <small>Listed inactive on 12 Dec 2026 · archived orbit</small>
+      )}
+      <b>
+        {group === "inactive" ? "Former mission · " : ""}
+        {description}
+      </b>
       <p>{goal}</p>
       <div className="path-label">
         {orbit} · {shape}

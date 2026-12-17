@@ -154,5 +154,7 @@ def post_evaluate_health_feed(payload: HealthFeedEvalRequest) -> HealthFeedEvalu
 
 
 from .world import router as world_router
+from .reentry.router import router as reentry_router
 
 app.include_router(world_router)
+app.include_router(reentry_router)

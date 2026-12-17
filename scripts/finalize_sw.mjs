@@ -34,14 +34,14 @@ const files = walkFiles(distDir)
   .sort();
 
 const urls = ["/", ...files];
+let swSource = fs.readFileSync(swPath, "utf8");
 const hash = crypto
   .createHash("sha256")
-  .update(urls.join("|") + ":" + fs.statSync(path.join(distDir, "data", "offline-bundle.v1.json")).size)
+  .update(urls.join("|") + ":" + fs.statSync(path.join(distDir, "data", "offline-bundle.v1.json")).size + ":" + swSource)
   .digest("hex")
   .slice(0, 12);
 
 const cacheVersion = `debriswatch-v1-${hash}`;
-let swSource = fs.readFileSync(swPath, "utf8");
 swSource = swSource.replace('"__DEBRISWATCH_CACHE_VERSION__"', JSON.stringify(cacheVersion));
 swSource = swSource.replace("__DEBRISWATCH_PRECACHE_URLS__", JSON.stringify(urls));
 

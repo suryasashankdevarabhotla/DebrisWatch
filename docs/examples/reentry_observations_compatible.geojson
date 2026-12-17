@@ -1,0 +1,43 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "obs_id": "EX-GEO-01",
+        "event_id": "sim-coastal-kakinada",
+        "obs_type": "measured_position",
+        "timestamp_utc": "2026-12-14T10:08:30Z",
+        "source": "Example Coastal Radar (Fictional)",
+        "status": "independently_confirmed",
+        "accuracy_km": 4.5,
+        "accuracy_unit": "km",
+        "quality_flag": "GOOD"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [84.42, 19.35]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "obs_id": "EX-GEO-02",
+        "event_id": "sim-coastal-kakinada",
+        "obs_type": "bearing_sighting",
+        "timestamp_utc": "2026-12-14T10:09:00Z",
+        "source": "Example Coastal Optical Camera (Fictional)",
+        "status": "reported",
+        "bearing_deg": 42.0,
+        "bearing_accuracy_deg": 4.0,
+        "accuracy_unit": "deg",
+        "max_range_km": 110.0,
+        "quality_flag": "GOOD"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [83.95, 18.85]
+      }
+    }
+  ]
+}

@@ -116,25 +116,35 @@ self.addEventListener("fetch", (event) => {
         } catch {
           // Offline fallback
         }
-        return (await cache.match("/index.html")) || (await cache.match("/")) || Response.error();
+        return (
+          (await cache.match("/index.html", { ignoreVary: true })) ||
+          (await cache.match("/", { ignoreVary: true })) ||
+          Response.error()
+        );
       })()
     );
     return;
   }
 
-  // Static app shell, Web Worker, Cesium assets, textures, and offline JSON bundle: CacheFirst
+  // Static app shell, Web Worker, Cesium assets, textures, atlas data, and offline JSON bundle: CacheFirst
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
-      const cached = await cache.match(request, { ignoreSearch: true });
+      const cached =
+        (await cache.match(request, { ignoreSearch: true, ignoreVary: true })) ||
+        (await cache.match(url.pathname, { ignoreSearch: true, ignoreVary: true }));
       if (cached) {
         return cached;
       }
-      const networkResp = await fetch(request);
-      if (networkResp && networkResp.ok) {
-        cache.put(request, networkResp.clone());
+      try {
+        const networkResp = await fetch(request);
+        if (networkResp && networkResp.ok) {
+          cache.put(request, networkResp.clone());
+        }
+        return networkResp;
+      } catch {
+        return Response.error();
       }
-      return networkResp;
     })()
   );
 });

@@ -1,0 +1,278 @@
+.reentry-menu {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.reentry-banner {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #2b2110e8;
+  border: 1px solid #f0b95a7a;
+  color: #ffe3aa;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.reentry-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #061527;
+}
+
+.reentry-tabs button {
+  flex: 1;
+  border-radius: 9px;
+  padding: 8px 5px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.reentry-tabs button[aria-pressed="true"] {
+  background: #9ce2fa;
+  color: #0b2238;
+}
+
+.reentry-sub {
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-weight: 650;
+  font-size: 11px;
+  color: #93c9e8;
+  margin-top: 6px;
+}
+
+.reentry-preset-btn,
+.reentry-action-btn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: #132a42cc;
+  border: 1px solid #4d7ca04d;
+  color: #ecf7ff;
+  font-weight: 550;
+  gap: 8px;
+}
+
+.reentry-preset-btn small {
+  display: block;
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: #a6bfd1;
+  font-weight: 400;
+}
+
+.reentry-preset-btn:hover,
+.reentry-action-btn:hover {
+  background: #1d4061;
+}
+
+.reentry-preset-btn[aria-current="true"] {
+  border-color: #8ee5ff;
+  background: #1a3d5ce8;
+}
+
+.reentry-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reentry-chip-row button {
+  flex: 1;
+  padding: 7px 8px;
+  border-radius: 9px;
+  background: #11263d;
+  border: 1px solid #4b789a55;
+  font-size: 12px;
+}
+
+.reentry-chip-row button[aria-pressed="true"] {
+  background: #ffd386;
+  color: #161d28;
+  font-weight: 700;
+}
+
+.reentry-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.reentry-grid-2 label {
+  margin: 0 !important;
+  font-size: 11px;
+  color: #a8bfd0;
+}
+
+.reentry-grid-2 input {
+  padding: 7px 8px !important;
+  font-size: 12px !important;
+}
+
+/* On-demand dismissible Ground Exposure Results Sheet */
+.reentry-sheet {
+  position: fixed;
+  z-index: 16;
+  left: max(18px, env(safe-area-inset-left));
+  top: max(78px, env(safe-area-inset-top));
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100dvh - 138px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #6b91b866;
+  border-top: 3px solid #85e1ff;
+}
+
+.reentry-sheet header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.reentry-sheet header small {
+  color: #93dcf7;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  display: block;
+}
+
+.reentry-sheet header h2 {
+  font-size: 15px;
+  margin-top: 2px;
+}
+
+.reentry-sheet-body {
+  padding: 11px 14px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  display: grid;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.reentry-card {
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: #081526bf;
+  border: 1px solid #41658847;
+  display: grid;
+  gap: 5px;
+}
+
+.reentry-card h3 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #93dcf7;
+  margin: 0;
+}
+
+.reentry-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.reentry-badge.warn {
+  background: #3d2c12;
+  color: #ffd588;
+  border: 1px solid #d4983c77;
+}
+
+.reentry-badge.good {
+  background: #10362a;
+  color: #7df5bb;
+  border: 1px solid #44c48a77;
+}
+
+.reentry-badge.stale {
+  background: #421723;
+  color: #ff9cb0;
+  border: 1px solid #f0628477;
+}
+
+.reentry-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.reentry-list li {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #0d1f35;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.reentry-sheet .reentry-list li small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #9ec0d6;
+}
+
+.reentry-sheet footer {
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reentry-sheet footer button {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #18344f;
+  color: #dff5ff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.reentry-sheet footer button.primary {
+  background: #92e1fc;
+  color: #0b2034;
+}
+
+@media (max-width: 760px) {
+  .reentry-sheet {
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: auto;
+    max-height: 52dvh;
+    z-index: 25;
+  }
+}
+
+@media (pointer: coarse) {
+  .reentry-tabs button,
+  .reentry-preset-btn,
+  .reentry-action-btn,
+  .reentry-chip-row button,
+  .reentry-sheet footer button,
+  .reentry-sheet header button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

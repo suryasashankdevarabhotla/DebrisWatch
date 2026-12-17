@@ -1,3 +1,24 @@
+import { useEarthMap, EarthMapMenu, AtlasTools } from "./EarthMap";
+import { flyCameraToReentry, useReentryOverlay } from "./ReentryOverlay";
+import { ReentryMenu, ReentryResultsSheet } from "./ReentryPanel";
+import { isReentryFeatureEnabled } from "../engine/reentryConfig";
+import { loadReentryBundle } from "../engine/reentryClient";
+import type {
+  GroundMode,
+  ObservationUpdateReport,
+  ReentryFullAnalysisResult,
+  ReentryPracticeBundle,
+} from "../types/reentry";
+import { CategoryMenu, KeyDot } from "./CategoryMenu";
+import {
+  groups,
+  palette,
+  type Group,
+  categoryOf,
+  combineRows,
+  countGroups,
+  pastRoles,
+} from "../engine/categories";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as C from "cesium";
 import {
@@ -8,7 +29,9 @@ import {
   type WorldEvent,
   type Snapshot,
 } from "../engine/world";
-import { HealthReport, useHealthFeed, type Report } from "./HealthAlerts";
+import { HealthReport } from "./HealthAlerts";
+import { useIncidents } from "./IncidentMonitor";
+import { eventKey } from "../engine/incidents";
 import { MissionCard } from "./MissionCard";
 import { json2satrec, propagate, eciToEcf, gstime } from "satellite.js";
 import "../styles/world.css";
@@ -26,7 +49,7 @@ function position(
     result,
   );
 }
-const eventKey = (e: WorldEvent) => [e.a, e.b, e.utc].join("/");
+
 function FeedStamp({ stamp }: { stamp?: string }) {
   return (
     <>
@@ -37,6 +60,10 @@ function FeedStamp({ stamp }: { stamp?: string }) {
   );
 }
 type Page =
+  | "Map & places"
+  | "Categories"
+  | "Flight & re-entry"
+  | "Ground"
   | "Options"
   | "Find a satellite"
   | "Alerts"
@@ -47,7 +74,14 @@ type DashboardProps = {
   openLab: (id: string, use2dMode?: boolean) => void;
   dialog: (kind: "install" | "attribution" | "custom-tle") => void;
 };
-const standardDot = C.Color.fromCssColorString("#89e6ff").withAlpha(0.78);
+const colors = Object.fromEntries(
+  groups.map((k) => [
+    k,
+    C.Color.fromCssColorString(palette[k][1]).withAlpha(
+      k === "communications" ? 0.76 : 1,
+    ),
+  ]),
+) as Record<Group, C.Color>;
 function fit(v: C.Viewer) {
   const frustum = v.camera.frustum as C.PerspectiveFrustum;
   const aspect = v.canvas.clientWidth / Math.max(1, v.canvas.clientHeight);
@@ -82,23 +116,19 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
   const [hasPath, setHasPath] = useState(false);
   const [preferLeft, setPreferLeft] = useState(false);
   const [size, setSize] = useState(2.1);
-  const [test, setTest] = useState<Report | null>(null);
   const [filter, setFilter] = useState<number | null>(null);
-  const [ack, setAck] = useState<Set<string>>(() => {
-    try {
-      return new Set(JSON.parse(sessionStorage.getItem("dw-ack") || "[]"));
-    } catch {
-      return new Set();
-    }
-  });
-  useEffect(() => {
-    try {
-      sessionStorage.setItem("dw-ack", JSON.stringify([...ack].slice(-200)));
-    } catch {
-      /* Storage may be unavailable. */
-    }
-  }, [ack]);
-  const feed = useHealthFeed();
+  const {
+    events,
+    current,
+    items,
+    cases,
+    ack,
+    dismiss,
+    review,
+    connected,
+    simulate,
+    problem,
+  } = useIncidents();
   const menuButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLElement>(null);
   const home = useRef(true);
@@ -148,21 +178,116 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
       document.removeEventListener("pointerdown", outside);
     };
   }, [page]);
-  const [catalog, setCatalog] = useState<Snapshot<Satellite> | null>(null);
-  const [events, setEvents] = useState<Snapshot<WorldEvent> | null>(null);
+  const [live, setCatalog] = useState<Snapshot<Satellite> | null>(null);
+  const catalog = useMemo(
+    () => (live ? { ...live, rows: combineRows(live.rows) } : null),
+    [live],
+  );
+  const [selected, setSelected] = useState(() => new Set(groups));
+  const filtered = selected.size < groups.length;
+  const single = selected.size === 1 ? [...selected][0] : null;
+  const ids = useMemo(
+    () =>
+      catalog?.rows.map((r, i) =>
+        categoryOf(r, roles[r.OBJECT_ID], i >= (live?.rows.length ?? 0)),
+      ) ?? [],
+    [catalog, live, roles],
+  );
+  function changeGroups(next: Set<Group>) {
+    setSelected(next);
+    setHover(null);
+    pin(null);
+    setQuery("");
+  }
+  function showAll() {
+    changeGroups(new Set(groups));
+  }
+  useEffect(() => {
+    if (menu.current) menu.current.scrollTop = 0;
+  }, [page]);
+
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [query, setQuery] = useState(""),
     [pinned, pin] = useState<number | null>(null);
-  const [hover, setHover] = useState<number | null>(null),
-    [current, setCurrent] = useState(Date.now);
+  const [hover, setHover] = useState<number | null>(null);
   const [frame, setFrame] = useState<Frame | null>(null),
     [webgl, setWebgl] = useState(true);
+  useEffect(() => {
+    problem("webgl", !webgl);
+    problem("worker", !!errors.worker);
+    problem("catalog", !!errors.catalog);
+  }, [problem, errors, webgl]);
+  useEffect(
+    () => () => {
+      for (const key of ["webgl", "worker", "catalog"]) problem(key, false);
+    },
+    [problem],
+  );
+  const counts = useMemo(() => countGroups(ids, frame?.xyz), [ids, frame]);
+  const visible = groups.reduce(
+    (sum, k) => sum + (selected.has(k) ? counts[k] : 0),
+    0,
+  );
   const [selectedEvent, selectEvent] = useState<WorldEvent | null>(null);
   const host = useRef<HTMLDivElement>(null),
     viewer = useRef<C.Viewer | null>(null);
   const layer = useRef<C.PointPrimitiveCollection | null>(null);
   const previousMark = useRef<number | null>(null);
   const [ready, setReady] = useState(false);
+  const map = useEarthMap(viewer, ready);
+  const reentryEnabled = useMemo(() => isReentryFeatureEnabled(), []);
+  const [reentryBundle, setReentryBundle] = useState<ReentryPracticeBundle | null>(null);
+  const [reentryBundleOrigin, setReentryBundleOrigin] = useState<"online-api" | "offline-snapshot" | null>(null);
+  const [reentryBundleError, setReentryBundleError] = useState<string | null>(null);
+  const [reentryResult, setReentryResult] = useState<ReentryFullAnalysisResult | null>(null);
+  const [reentryObsUpdate, setReentryObsUpdate] = useState<ObservationUpdateReport | null>(null);
+  const [reentryMode, setReentryMode] = useState<GroundMode>("simulation");
+  const [reentryContourLevel, setReentryContourLevel] = useState<string>("95%");
+  const [showExerciseSamples, setShowExerciseSamples] = useState<boolean>(false);
+  const [timelineIndex, setTimelineIndex] = useState<number>(0);
+  const [showReentrySheet, setShowReentrySheet] = useState<boolean>(false);
+
+  const activeContour = useMemo(() => {
+    const cs = reentryResult?.footprint.contours ?? [];
+    return cs.find((c) => c.level_label === reentryContourLevel) ?? cs[cs.length - 1] ?? null;
+  }, [reentryResult, reentryContourLevel]);
+
+  useReentryOverlay(viewer, ready, {
+    active: reentryEnabled && !!reentryResult,
+    result: reentryResult,
+    activeContour,
+    obsUpdate: reentryObsUpdate,
+    showExerciseSamples,
+    timelineIndex,
+  });
+
+  useEffect(() => {
+    if (!reentryEnabled || (page !== "Flight & re-entry" && page !== "Ground")) return;
+    if (reentryBundle) return;
+    const ac = new AbortController();
+    loadReentryBundle(ac.signal)
+      .then(({ bundle, origin }) => {
+        if (!ac.signal.aborted) {
+          setReentryBundle(bundle);
+          setReentryBundleOrigin(origin);
+          setReentryBundleError(null);
+        }
+      })
+      .catch((err) => {
+        if (!ac.signal.aborted) {
+          setReentryBundleError(err instanceof Error ? err.message : "Failed to load practice bundle.");
+        }
+      });
+    return () => ac.abort();
+  }, [reentryEnabled, page, reentryBundle]);
+
+  function clearReentry() {
+    setReentryResult(null);
+    setReentryObsUpdate(null);
+    setShowReentrySheet(false);
+    setShowExerciseSamples(false);
+    setTimelineIndex(0);
+  }
   useEffect(() => {
     const ac = new AbortController();
     async function load<T>(kind: string, apply: (s: Snapshot<T>) => void) {
@@ -181,19 +306,15 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
       void load<Satellite>("catalog", (s) =>
         setCatalog((old) => (old?.captured === s.captured ? old : s)),
       );
-      void load<WorldEvent>("events", (s) =>
-        setEvents((old) => (old?.captured === s.captured ? old : s)),
-      );
     }
     refresh();
     const first = setTimeout(refresh, 55000),
       periodic = setInterval(refresh, 15 * 60000);
-    const tick = setInterval(() => setCurrent(Date.now()), 1000);
+
     return () => {
       ac.abort();
       clearInterval(periodic);
       clearTimeout(first);
-      clearInterval(tick);
     };
   }, []);
   useEffect(() => {
@@ -229,7 +350,9 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
     v.scene.globe.enableLighting = false;
     v.scene.globe.showGroundAtmosphere = true;
     v.scene.globe.atmosphereLightIntensity = 7;
-    v.scene.screenSpaceCameraController.minimumZoomDistance = 180000;
+    v.scene.screenSpaceCameraController.minimumZoomDistance = 150;
+    v.scene.globe.preloadSiblings = false;
+    v.scene.globe.preloadAncestors = false;
     v.scene.screenSpaceCameraController.maximumZoomDistance = 150000000;
     v.scene.screenSpaceCameraController.enableTilt = false;
     fit(v);
@@ -253,7 +376,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
       )
       .then((provider) => {
         if (!v.isDestroyed()) {
-          const imagery = v.imageryLayers.addImageryProvider(provider);
+          const imagery = v.imageryLayers.addImageryProvider(provider, 0);
           imagery.brightness = 0.92;
           imagery.contrast = 1.08;
           v.scene.requestRender();
@@ -321,6 +444,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
     let timer: ReturnType<typeof setTimeout>;
     worker.onmessage = ({ data }: { data: Frame }) => {
       setFrame(data);
+      setErrors((prev) => (prev.worker ? { ...prev, worker: "" } : prev));
       timer = setTimeout(() => worker.postMessage({ time: Date.now() }), 5000);
     };
     worker.onerror = () =>
@@ -340,7 +464,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
     layer.current = points;
     previousMark.current = null;
     catalog.rows.forEach((_, i) =>
-      points.add({ id: i, show: false, pixelSize: 2.1, color: standardDot }),
+      points.add({ id: i, show: false, pixelSize: 2.1, color: colors.unknown }),
     );
     return () => {
       layer.current = null;
@@ -354,33 +478,60 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
     for (let i = 0; i < points.length; i++) {
       const dot = points.get(i),
         offset = i * 3;
-      dot.show = Number.isFinite(frame.xyz[offset]);
+      dot.show = selected.has(ids[i]) && Number.isFinite(frame.xyz[offset]);
       if (dot.show) dot.position = position(frame.xyz, offset, p);
     }
     viewer.current?.scene.requestRender();
-  }, [frame, ready]);
+  }, [frame, ready, ids, selected]);
+  const baseSize = useMemo(
+    () =>
+      ids.map((k) =>
+        Math.min(
+          9,
+          size *
+            (filtered
+              ? 1.8
+              : k === "communications"
+                ? 1
+                : k === "agriculture" || k === "mapping" || k === "inactive"
+                  ? 2.45
+                  : 1.56),
+        ),
+      ),
+    [ids, size, filtered],
+  );
   useEffect(() => {
     const points = layer.current;
-    if (!points) return;
-    for (let i = 0; i < points.length; i++) points.get(i).pixelSize = size;
+    if (!points || points.length !== ids.length) return;
+    for (let i = 0; i < points.length; i++) {
+      const dot = points.get(i);
+      dot.pixelSize = baseSize[i];
+      dot.color = colors[ids[i]];
+      dot.outlineWidth = 0;
+    }
     viewer.current?.scene.requestRender();
-  }, [size, ready, catalog]);
-  const active = page ? null : (pinned ?? hover);
+  }, [ids, baseSize, ready]);
+  const chosen = pinned ?? hover;
+  const active =
+    page || chosen === null || !selected.has(ids[chosen]) ? null : chosen;
   useEffect(() => {
     const points = layer.current;
     if (!points) return;
     const last = previousMark.current;
     if (last !== null && last < points.length) {
-      points.get(last).pixelSize = size;
-      points.get(last).color = standardDot;
+      const dot = points.get(last);
+      dot.pixelSize = baseSize[last];
+      dot.outlineWidth = 0;
     }
     if (active !== null && active < points.length) {
-      points.get(active).pixelSize = 11;
-      points.get(active).color = C.Color.YELLOW;
+      const dot = points.get(active);
+      dot.pixelSize = 11;
+      dot.outlineWidth = 2;
+      dot.outlineColor = C.Color.YELLOW;
     }
     previousMark.current = active;
     viewer.current?.scene.requestRender();
-  }, [active, ready, catalog, size]);
+  }, [active, ready, baseSize]);
   const sat = active === null ? null : catalog?.rows[active];
   useEffect(() => {
     const v = viewer.current;
@@ -424,18 +575,19 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
   }, [sat, paths, frame, active]);
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q || !catalog) return [];
-    const ids: number[] = [];
-    for (let i = 0; i < catalog.rows.length && ids.length < 12; i++) {
+    if (!catalog) return [];
+    const results: number[] = [];
+    for (let i = 0; i < catalog.rows.length && results.length < 12; i++) {
+      if (!selected.has(ids[i])) continue;
       const r = catalog.rows[i];
       if (
         r.OBJECT_NAME.toLowerCase().includes(q) ||
         Number(r.NORAD_CAT_ID) === Number(q)
       )
-        ids.push(i);
+        results.push(i);
     }
-    return ids;
-  }, [query, catalog]);
+    return results;
+  }, [query, catalog, ids, selected]);
   const upcoming = useMemo(
     () =>
       events?.rows.filter((e) => {
@@ -455,6 +607,10 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
       related.find((e) => eventKey(e) === eventKey(selectedEvent))) ||
     related[0];
   function focus(i: number) {
+    clearReentry();
+    map.setMarker(null);
+    map.setMode("Auto");
+    if (!selected.has(ids[i])) setSelected(new Set(groups));
     setPage(null);
     pin(i);
     setHover(null);
@@ -467,82 +623,18 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
       offset: new C.HeadingPitchRange(0, -1.48, 4800000),
     });
   }
-  const reports = [...(test ? [test] : []), ...(feed?.reports ?? [])].filter(
-    (r) => Date.parse(r.expires) > current && Date.parse(r.observed) <= current,
-  );
-  const healthKey = (r: Report) =>
-    [r.norad_id, r.issue, r.source, r.observed].join("/");
-  const issue =
-    reports.find((r) => r.norad_id !== 0 && !ack.has(healthKey(r))) ??
-    reports.find((r) => !ack.has(healthKey(r)));
-  const urgent = upcoming.find(
-    (e) =>
-      Date.parse(e.utc) - current <= 3600000 &&
-      e.km <= 0.1 &&
-      !ack.has(eventKey(e)) &&
-      events &&
-      current >= Date.parse(events.captured) &&
-      current - Date.parse(events.captured) < 86400000,
-  );
-  const notice =
-    issue && (issue.norad_id !== 0 || !urgent)
-      ? {
-          id: healthKey(issue),
-          title: issue.norad_id
-            ? "Operator alert · " + issue.norad_id
-            : "Simulation · DEMO-1",
-          message: issue.issue || "Measurement outside limits",
-          idFilter: issue.norad_id,
-        }
-      : urgent
-        ? {
-            id: eventKey(urgent),
-            title: "Close approach for review",
-            message:
-              urgent.nameA +
-              " / " +
-              urgent.nameB +
-              " · " +
-              Math.round(urgent.km * 1000) +
-              " m · " +
-              urgent.utc.slice(11, 19) +
-              " UTC",
-            idFilter: null,
-          }
-        : null;
   function alerts(id: number | null = null, event: WorldEvent | null = null) {
     setFilter(id);
     selectEvent(event);
     setPage("Alerts");
   }
-  function dismiss(id: string) {
-    setAck((old) => new Set([...old, id]));
-  }
-  function simulate() {
-    setPage(null);
-    setTest({
-      norad_id: 0,
-      source: "Local test",
-      observed: new Date().toISOString(),
-      expires: new Date(Date.now() + 120000).toISOString(),
-      issue: "Battery temperature above limit",
-      cause: null,
-      estimated_damage_inr: null,
-      parameters: [
-        {
-          name: "Battery temperature",
-          value: 47,
-          unit: "°C",
-          upper: 40,
-          lower: null,
-        },
-      ],
-    });
-  }
   function reset() {
+    clearReentry();
     setPage(null);
     pin(null);
     setHover(null);
+    map.setMarker(null);
+    map.setMode("Auto");
     home.current = true;
     const v = viewer.current;
     if (v) fit(v);
@@ -551,16 +643,20 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
     setPage(null);
     dialog(which);
   }
-  const alarmCount =
-    reports.filter((r) => !ack.has(healthKey(r))).length + (urgent ? 1 : 0);
+  const alarmCount = items.length;
   return (
-    <main className="world">
+    <main className={map.street ? "world street-active" : "world"}>
       <div
         ref={host}
         className={
           pinned !== null && !page ? "world-canvas inspecting" : "world-canvas"
         }
         aria-label="Interactive satellite globe"
+      />
+      <AtlasTools
+        map={map}
+        reset={reset}
+        open={() => setPage("Map & places")}
       />
       <div className="brand-lockup">
         <img src="/icons/icon.svg" alt="" />
@@ -599,38 +695,23 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
           </button>
         </div>
       )}
-      {notice && page !== "Alerts" && (
-        <section
-          className={
-            "glass emergency " +
-            (notice.idFilter !== null ? "health" : "approach")
-          }
-          role="alert"
-        >
-          <button
-            onClick={() =>
-              alerts(
-                notice.idFilter,
-                notice.idFilter !== null ? null : (urgent ?? null),
-              )
-            }
-          >
-            <strong>{notice.title}</strong>
-            <span>{notice.message}</span>
-          </button>
-          <button
-            aria-label="Acknowledge alert"
-            onClick={() => dismiss(notice.id)}
-          >
-            ×
-          </button>
-        </section>
-      )}
       <footer className="world-footer">
-        <div>
-          <b>{frame ? frame.count.toLocaleString("en-US") : "…"}</b> satellites{" "}
-          <span>·</span> {catalog ? "Predicted positions" : "Loading catalogue"}
-        </div>
+        {filtered ? (
+          <div className="selected-total">
+            {single && <KeyDot group={single} />}
+            <b>{visible.toLocaleString("en-US")}</b> ·{" "}
+            {single ? palette[single][0] : selected.size + " categories"}{" "}
+            <button className="filter-reset" onClick={showAll}>
+              Show all
+            </button>
+          </div>
+        ) : (
+          <div>
+            <b>{frame ? frame.count.toLocaleString("en-US") : "…"}</b>{" "}
+            satellites <span>·</span>{" "}
+            {catalog ? "Predicted positions" : "Loading catalogue"}
+          </div>
+        )}
         <span className="hint">
           {matchMedia("(pointer: coarse)").matches
             ? "Tap to inspect"
@@ -644,7 +725,8 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
           sat={sat}
           frame={frame}
           hasPath={hasPath}
-          code={roles[sat.OBJECT_ID]}
+          group={ids[active]}
+          code={roles[sat.OBJECT_ID] ?? pastRoles[sat.OBJECT_ID]}
           anchor={anchor}
           preferLeft={preferLeft}
           pinned={pinned !== null}
@@ -653,6 +735,19 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
             setHover(null);
           }}
           showAlerts={() => alerts(Number(sat.NORAD_CAT_ID))}
+        />
+      )}
+      {reentryEnabled && reentryResult && showReentrySheet && (
+        <ReentryResultsSheet
+          result={reentryResult}
+          activeContour={activeContour}
+          obsUpdate={reentryObsUpdate}
+          showExerciseSamples={showExerciseSamples}
+          onClose={() => setShowReentrySheet(false)}
+          onExitAll={() => {
+            clearReentry();
+            reset();
+          }}
         />
       )}
       {page && (
@@ -666,7 +761,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
             {page !== "Options" && (
               <button
                 aria-label="Back to options"
-                onClick={() => setPage("Options")}
+                onClick={() => setPage(page === "Ground" ? "Flight & re-entry" : "Options")}
               >
                 ‹
               </button>
@@ -676,8 +771,92 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
               ×
             </button>
           </div>
+          {page === "Map & places" && (
+            <EarthMapMenu
+              map={map}
+              select={(p) => {
+                pin(null);
+                setHover(null);
+                setPage(null);
+                home.current = false;
+                map.fly(p);
+              }}
+              reset={reset}
+            />
+          )}
+          {page === "Flight & re-entry" && reentryEnabled && (
+            <>
+              <button onClick={() => setPage("Ground")}>
+                Ground (Survival, Footprint &amp; Exposure) <span>↗</span>
+              </button>
+              <p>
+                Evaluate component survival, Monte Carlo ground envelopes,
+                polygon overlaps, and observation search-area updates on the
+                3D Earth ellipsoid.
+              </p>
+              <p>
+                Real launch and re-entry feeds remain uncoupled unless imported
+                locally. Practice scenarios are strictly simulated.
+              </p>
+            </>
+          )}
+          {page === "Ground" && reentryEnabled && (
+            <ReentryMenu
+              bundle={reentryBundle}
+              bundleOrigin={reentryBundleOrigin}
+              bundleError={reentryBundleError}
+              activeResult={reentryResult}
+              obsUpdate={reentryObsUpdate}
+              mode={reentryMode}
+              setMode={setReentryMode}
+              contourLevel={reentryContourLevel}
+              setContourLevel={setReentryContourLevel}
+              showExerciseSamples={showExerciseSamples}
+              setShowExerciseSamples={setShowExerciseSamples}
+              timelineIndex={timelineIndex}
+              setTimelineIndex={setTimelineIndex}
+              showResultsSheet={showReentrySheet}
+              setShowResultsSheet={setShowReentrySheet}
+              onSelectResult={(res, obs, flyTo) => {
+                pin(null);
+                setHover(null);
+                setReentryResult(res);
+                setReentryObsUpdate(obs);
+                if (flyTo) {
+                  home.current = false;
+                  flyCameraToReentry(viewer.current, res);
+                }
+              }}
+              onObsUpdate={(rep) => setReentryObsUpdate(rep)}
+              onClearOverlay={clearReentry}
+              closeMenu={() => setPage(null)}
+            />
+          )}
           {page === "Options" && (
             <>
+              <button onClick={() => setPage("Map & places")}>
+                Map &amp; places <span>↗</span>
+              </button>
+              {reentryEnabled && (
+                <button onClick={() => setPage("Flight & re-entry")}>
+                  Flight &amp; re-entry <span>›</span>
+                </button>
+              )}
+              <button onClick={() => setPage("Categories")}>
+                Satellite categories{" "}
+                <span className="key-preview">
+                  {(
+                    [
+                      "defence",
+                      "agriculture",
+                      "mapping",
+                      "communications",
+                    ] as Group[]
+                  ).map((k) => (
+                    <KeyDot key={k} group={k} />
+                  ))}
+                </span>
+              </button>
               <button onClick={() => setPage("Find a satellite")}>
                 Satellite search <kbd>/</kbd>
               </button>
@@ -722,6 +901,14 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
               </button>
             </>
           )}
+          {page === "Categories" && (
+            <CategoryMenu
+              counts={counts}
+              selected={selected}
+              change={changeGroups}
+              close={() => setPage(null)}
+            />
+          )}
           {page === "Find a satellite" && (
             <>
               <input
@@ -735,7 +922,18 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
                   if (e.key === "Enter" && matches.length) focus(matches[0]);
                 }}
               />
-              {(query
+              {filtered && (
+                <div className="group-tools">
+                  <button onClick={() => setPage("Categories")}>
+                    {single ? palette[single][0] : selected.size + " groups"} ·{" "}
+                    {visible.toLocaleString("en-US")}
+                  </button>
+                  <button onClick={() => setSelected(new Set(groups))}>
+                    Search all
+                  </button>
+                </div>
+              )}
+              {(query || filtered
                 ? matches
                 : [25544, 20580, 42063]
                     .map(
@@ -746,8 +944,12 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
                     )
                     .filter((i) => i >= 0)
               ).map((i) => (
-                <button key={i} onClick={() => focus(i)}>
-                  {catalog?.rows[i].OBJECT_NAME}
+                <button key={i} className="group-hit" onClick={() => focus(i)}>
+                  <KeyDot group={ids[i]} />
+                  <div className="hit-text">
+                    {catalog?.rows[i].OBJECT_NAME}
+                    <small>{palette[ids[i]][0]}</small>
+                  </div>
                   <span>{catalog?.rows[i].NORAD_CAT_ID}</span>
                 </button>
               ))}
@@ -809,7 +1011,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
             <>
               <p>
                 CelesTrak active catalogue ·{" "}
-                {catalog?.rows.length.toLocaleString()} records
+                {live?.rows.length.toLocaleString()} records
                 <br />
                 Fetched <FeedStamp stamp={catalog?.captured} />
               </p>
@@ -831,7 +1033,40 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
                 </a>{" "}
                 (CC BY). Descriptions summarise the role of each mission class.
               </p>
+              <p>
+                Non-operational sample ·{" "}
+                {(catalog?.rows.length ?? 0) - (live?.rows.length ?? 0)}{" "}
+                additional payloads. CelesTrak SATCAT status “−” checked 12 Dec
+                2026. Fixed orbit data from 11 Dec 2026. Predictions become less
+                reliable over time.
+              </p>
+              <p>
+                Colours show a single primary group. Named agriculture and
+                mapping missions take priority over GCAT defence class D, then
+                the primary mission code. Some satellites have multiple uses.
+                Unknown or uncertain missions stay unclassified.
+              </p>
               <p>Blue Marble · NASA Earth Observatory. Globe · CesiumJS.</p>
+              <p>
+                Boundaries and labels · Natural Earth. India districts ·
+                LGD/Bharatmaps, DataMeet (2023 release). Search ·{" "}
+                <a
+                  href="https://www.geonames.org/"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  GeoNames
+                </a>{" "}
+                (CC BY 4.0). Street tiles ·{" "}
+                <a
+                  href="https://www.openstreetmap.org/copyright"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  © OpenStreetMap contributors
+                </a>
+                .
+              </p>
               <button onClick={() => openDialog("attribution")}>
                 Methods &amp; credits
               </button>
@@ -847,26 +1082,51 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
               )}
               <h3>Spacecraft health</h3>
               <p>
-                {feed?.connected
+                {connected
                   ? "Operator feed connected"
                   : "Operator telemetry unavailable"}
               </p>
-              {reports
-                .filter((r) => filter === null || r.norad_id === filter)
-                .map((r) => (
-                  <div key={healthKey(r)}>
-                    <HealthReport report={r} />
-                    {!ack.has(healthKey(r)) && (
+              <button
+                onClick={() => {
+                  setPage(null);
+                  simulate("fault");
+                }}
+              >
+                Test dashboard alert
+              </button>
+              <button
+                onClick={() => {
+                  setPage(null);
+                  simulate("trend");
+                }}
+              >
+                Test early warning
+              </button>
+              {cases
+                .filter((c) => filter === null || c.r.norad_id === filter)
+                .map((c) => (
+                  <div key={c.key}>
+                    <HealthReport
+                      report={c.r}
+                      forecast={c.kind === "forecast"}
+                    />
+                    {!ack.has(c.key) ? (
+                      <button className="action" onClick={() => dismiss(c.key)}>
+                        Acknowledge
+                      </button>
+                    ) : (
                       <button
                         className="action"
-                        onClick={() => dismiss(healthKey(r))}
+                        onClick={() => {
+                          review(c.key);
+                          setPage(null);
+                        }}
                       >
-                        Acknowledge
+                        Reopen analysis
                       </button>
                     )}
                   </div>
                 ))}
-              <button onClick={simulate}>Test dashboard alert</button>
               <h3>Published close approaches</h3>
               <p>
                 {coverageEnded
@@ -937,13 +1197,6 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
           )}
         </aside>
       )}
-      {Object.values(errors)
-        .filter(Boolean)
-        .map((e) => (
-          <p className="feed-error" role="status" key={e}>
-            {e}
-          </p>
-        ))}
     </main>
   );
 }

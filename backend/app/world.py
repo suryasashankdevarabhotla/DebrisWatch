@@ -104,15 +104,16 @@ def health_reports():
     except (OSError, ValueError, ValidationError):
         return JSONResponse({"detail":"Health data unavailable"}, status_code=503, headers=headers)
     now = datetime.now(timezone.utc)
-    warnings = []
+    warnings, monitoring = [], []
     for item in feed.reports:
         if not item.observed <= now < item.expires:
             continue
         deviations = [p for p in item.parameters if
                       (p.lower is not None and p.value < p.lower) or
                       (p.upper is not None and p.value > p.upper)]
-        if item.issue or deviations:
+        if item.issue or deviations or item.damage_status in ("confirmed", "suspected"):
             warning = item.model_dump(mode="json")
-            warning["parameters"] = [p.model_dump() for p in deviations]
             warnings.append(warning)
-    return JSONResponse({"connected":True,"reports":warnings}, headers=headers)
+        elif item.parameters:
+            monitoring.append(item.model_dump(mode="json"))
+    return JSONResponse({"connected": True, "reports": warnings, "monitoring": monitoring}, headers=headers)

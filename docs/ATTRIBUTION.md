@@ -27,3 +27,19 @@ DebrisWatch is built exclusively for **civilian orbital safety education and col
 | **NumPy** & **SciPy** | `2.5.3` / `1.18.1` | BSD-3-Clause | `DOP853` numerical $J_2$+drag propagator, Brent TCA solver, 2D B-plane `erf` quadrature |
 | **pytest** & **httpx** | `9.1.1` / `0.28.1` | MIT / BSD-3-Clause | Scientific verification and FastAPI integration test suite |
 | **Modern Web Guidance** | Latest | Apache-2.0 | Informed native `<dialog>`, accessible tables, `:focus-visible`, dark `color-scheme`, reduced-motion, and Service Worker caching patterns |
+
+## Category data
+
+Defence operator flags and former mission roles adapted from Jonathan McDowell, [GCAT Payload Catalog](https://planet4589.org/space/gcat/tsv/cat/psatcat.tsv), CC BY, 11 December 2026. Category labels and application groupings are DebrisWatch interpretations. Inactive sample derived from [CelesTrak SATCAT](https://celestrak.org/pub/satcat.csv) and [CelesTrak GP](https://celestrak.org/NORAD/documentation/gp-data-formats.php), accessed 12 December 2026. See [Categories](CATEGORIES.md) for sources, scope and selection rules.
+
+## Map and places
+
+- [Natural Earth](https://www.naturalearthdata.com/), public domain. Country names and land boundaries at 1:50m, states and provinces, lines and populated places at 1:10m. Adapted from [Natural Earth vector](https://github.com/nvkelso/natural-earth-vector/tree/master/geojson). Selected fields, simplified lines and rounded coordinates.
+- LGD and Bharatmaps, Government of India, via DataMeet and [ramSeraph, Indian administrative boundaries](https://github.com/ramSeraph/indian_admin_boundaries/releases/tag/districts). LGD_Districts release of 11 December 2023, CC0 1.0 per distributor. District outlines were simplified and combined for state outlines. Names and label points were derived from that snapshot.
+- [GeoNames](https://www.geonames.org/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), [cities500 and IN extracts](https://download.geonames.org/export/dump/) accessed 12 December 2026. Filtered populated places, removed duplicates by ID, selected transliterations, rounded coordinates, compressed for name and spatial lookup. Population is used for display priority. Sources do not endorse this application.
+- Street imagery © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), database under the Open Database License. The interactive street layer loads on demand and remains outside the project archive. Follow the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
+
+## Re-entry & Ground Exposure Modeling
+
+- Re-entry aerothermal scope and physical limitation framing informed by public documentation from **NASA Orbital Debris Program Office (ORSAT)** ([https://orbitaldebris.jsc.nasa.gov/reentry/orsat.html](https://orbitaldebris.jsc.nasa.gov/reentry/orsat.html)) and **ESA Re-entry Safety / Clean Space** ([https://technology.esa.int/page/re-entry-safety](https://technology.esa.int/page/re-entry-safety), [https://www.esa.int/et/articles/esa-reentry-expertise](https://www.esa.int/et/articles/esa-reentry-expertise)). DebrisWatch is an independent educational prototype and is neither certified by nor equivalent to ORSAT or ESA DRAMA/SCARAB.
+- Standard atmosphere parameters adapted from **U.S. Standard Atmosphere, 1976** (public domain). Point gazetteer fallback references **GeoNames** (CC BY 4.0) / **Natural Earth** points bundled locally in `frontend/public/atlas/places.json`. Synthetic coastal exercise polygons, offshore rig test fixtures, and observation packs are clearly marked as **Fictional Simulation Exercises**.

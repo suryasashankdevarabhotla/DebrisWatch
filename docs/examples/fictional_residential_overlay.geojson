@@ -1,0 +1,20 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "feature_id": "ex-res-1",
+        "name": "Example Fictional Residential District 1",
+        "layer_kind": "residential",
+        "dataset_source": "Fictional Example GeoJSON Fixture",
+        "dataset_date_utc": "2026-12-14T00:00:00Z",
+        "is_fictional": true
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[84.3, 19.25], [84.6, 19.25], [84.6, 19.45], [84.3, 19.45], [84.3, 19.25]]]
+      }
+    }
+  ]
+}
