@@ -1,66 +1,58 @@
-# DebrisWatch Architecture
+# DebrisWatch System Architecture
 
-DebrisWatch cleanly separates orbital propagation, closest-approach screening, collision probability, adaptive risk ranking, maneuver simulation, scenario storage, and 3D/2D UI rendering across a typed, versioned boundary (`schema_version = "1.0.0"`).
+DebrisWatch preserves a single persistent CesiumJS Earth dashboard (`WorldGlobe`) with clean separation across SGP4 propagation, numerical $J_2$+drag maneuvering, 6×6 CW STM covariance growth, spatial-hashed all-pairs screening, Isolation Forest telemetry XAI, atmospheric re-entry ground exposure, and offline Service Worker PWA assets.
 
-## System Architecture Diagram
+## Unified Architecture Diagram
 
 ```mermaid
-flowchart LR
-    subgraph Data["Versioned Scenario & Catalog Files"]
-        TLE["backend/data/public_tle_snapshot.tle\n(CelesTrak GP Snapshot)"]
-        META["backend/data/public_tle_metadata.json"]
-        BUNDLE["frontend/public/data/offline-bundle.v1.json"]
+flowchart TB
+    subgraph Data["Versioned Offline & Catalog Data (frontend/public/data & backend/data)"]
+        WCAT["world-catalog.json\n15,774 CelesTrak OMM GP"]
+        TLE["public_tle_snapshot.tle\n32-Object Reference Snapshot"]
+        OBDL["offline-bundle.v1.json\nSaved Conjunction Scenarios & Variants"]
+        MBDL["master-bundle.v1.json\nDemos 1–8, CDM, OceanMarks & History"]
+        RBDL["reentry-practice.v1.json\nRe-entry & Observation Exercises"]
     end
 
-    subgraph Engine["Python Scientific Engine (backend/app/)"]
-        P_TLE["tle.py\nTLE Parser & Mod-10 Validator"]
-        P_FRM["frames.py\nTEME <-> J2000 <-> ITRF & RTN"]
-        P_PROP["propagator.py\nSGP4 + DOP853 J2+Drag"]
-        P_SCR["screening.py\nCoarse Sweep + Cord Guard + Brent TCA"]
-        P_PC["probability.py\nAlfano/Foster 2D B-Plane Pc"]
-        P_RNK["ranking.py\nAdaptive Risk vs Screening Priority"]
-        P_MAN["maneuver.py\nRTN Impulsive Burns + Re-Screening"]
-        P_ROB["robustness.py\nNominal / Stale / Incomplete / Noisy"]
-        API["main.py\nFastAPI /api/v1"]
+    subgraph Backend["Python Scientific Simulation Engine (backend/app/)"]
+        PROP["propagator.py + frames.py\nSGP4 + DOP853 J2+Drag · TEME/J2000/ITRF"]
+        ENC["screening.py + probability.py + ranking.py + maneuver.py\nBrief-Guard TCA · B-Plane Pc · Multi-Color Avoidance"]
+        GLOB["global_screening.py\nShell Pruning + 3D Voxel Hash + Brent TCA"]
+        UNC["uncertainty.py\n6x6 CW STM + CCSDS CDM/OEM + MC Verification"]
+        INTEL["intelligence.py\nSeeded Isolation Forest + EWMA + 5-Tier XAI"]
+        FLT["flight_history.py\nAscent Timing Screen + Iridium/ERS-2 + OceanMarks"]
+        REENT["reentry/ (atmosphere, footprint, geography, observations)\nRK4 Ablation + ±180° Split Contours + LAEA Union"]
+        API["main.py + world.py + master_router.py + reentry/router.py\nFastAPI /api/v1 (Reversible Feature Switches)"]
     end
 
-    subgraph Client["Installable React + TypeScript PWA (frontend/src/)"]
-        SW["public/sw.js\nVersioned Precache & Offline Router"]
-        CLI["engine/client.ts\nAPI + Offline Snapshot Fallback + Cache"]
-        GL["components/GlobeView.tsx\nPersistent CesiumJS Viewer + Natural Earth II"]
-        F2D["components/Fallback2DView.tsx\n2D Canvas Fallback + Solar Terminator"]
-        UI["AlertsSidebar / EventDetailsPanel /\nDistanceChart / PlaybackBar / MobileBottomSheet"]
+    subgraph Frontend["React 19 + TypeScript + CesiumJS PWA (frontend/src/)"]
+        SW["public/sw.js\nSHA-256 Precached Offline Runtime (426 assets)"]
+        WRK["Web Workers\nworld.worker.ts · orbitWorker.ts\nglobalScreening.worker.ts · reentryParse.worker.ts"]
+        WGS["WorldGlobe.tsx + EarthMap.tsx + MasterOverlays.ts + ReentryOverlay.ts\nSingle Cesium Viewer (15k+ Points, 3σ Ellipsoid, Heatmap, OceanMarks)"]
+        MENUS["MasterMenus.tsx (24-Item Grouped Options Menu) + ReentryPanel.tsx + IncidentPanel.tsx"]
+        LAB["App.tsx + GlobeView.tsx + Fallback2DView.tsx\nMulti-Color Avoidance (Y/G/R/C) + DistanceChart + 2D Fallback"]
+        REP["engine/reports.ts\nPDF 1.4 / CSV / JSON / GeoJSON Audit Exporter"]
     end
 
-    TLE --> P_TLE
-    META --> P_TLE
-    P_TLE --> P_PROP
-    P_FRM --> P_PROP
-    P_PROP --> P_SCR
-    P_SCR --> P_PC
-    P_PC --> P_RNK
-    P_PROP --> P_MAN
-    P_SCR --> P_MAN
-    P_ROB --> P_PROP
-    P_RNK --> API
-    P_MAN --> API
-    API -->|export_offline_bundle| BUNDLE
-    API -->|/api/v1/scenarios & custom| CLI
-    BUNDLE -->|CacheFirst SW| SW
-    SW --> CLI
-    CLI --> GL
-    CLI --> F2D
-    CLI --> UI
+    WCAT --> GLOB
+    TLE --> PROP
+    PROP --> ENC
+    ENC --> API
+    GLOB --> API
+    UNC --> API
+    INTEL --> API
+    FLT --> API
+    REENT --> API
+    API -->|Offline Generators| OBDL & MBDL & RBDL
+    OBDL & MBDL & RBDL -->|Service Worker CacheFirst| SW
+    API <--> WRK
+    SW --> WGS
+    WRK --> WGS
+    WGS --> MENUS
+    MENUS --> REP
+    OBDL --> LAB
 ```
 
-## Module Responsibilities
-
-- **`backend/app/tle.py`**: Strict Two-Line / Three-Line Element parser, Modulo-10 checksum checker, physical orbital bounds validation, and explicit SGP4 error reporting.
-- **`backend/app/frames.py`**: Reference-tested IAU-76/80 `TEME <-> J2000`, GMST `TEME -> ITRF/ECEF`, and `RTN -> ECI` coordinate transforms.
-- **`backend/app/propagator.py`**: `SGP4Propagator` for public catalog TLEs and `NumericalJ2DragPropagator` (SciPy `DOP853` with Vallado piecewise exponential atmosphere + $J_2$ oblateness) for fictional scenarios and simulated maneuvers.
-- **`backend/app/screening.py`**: Coarse grid sweep combined with linear-chord and radial-dot sign-flip guards to catch brief mid-step encounters, followed by bounded Brent refinement (`xatol = 1e-4 s`).
-- **`backend/app/probability.py`**: Exact 1D error-function reduction of the 2D encounter B-plane collision probability integral (`Simulated Pc`), strictly returning `Pc unavailable` when covariance or hard-body radius is absent.
-- **`backend/app/ranking.py`**: Separates `PROVEN_HIGH_RISK` from `UNCERTAIN_REVIEW` (including probability dilution under stale covariance) and assigns independent `Screening Priority` when `Pc` is unavailable, alongside `distance_baseline_rank` and explicit `rank_drivers`.
-- **`backend/app/maneuver.py`**: Applies impulsive $\Delta\mathbf{v}_{\text{RTN}}$ to the osculating ECI state (never editing TLEs), re-screens post-burn trajectories against all catalog objects, checks fuel/mission/uncertainty constraints, and selects the lowest-cost qualifying burn.
-- **`backend/app/robustness.py`**: Recomputes full propagation, screening, Pc, rank, and avoidance outputs from modified epoch/drag (`Stale`), dropped covariance (`Incomplete`), or fixed-seed Gaussian noise (`Noisy`).
-- **`frontend/src/engine/client.ts` + `public/sw.js`**: Cancels stale requests via `AbortController`, caches computed scenario/variant payloads in memory, precaches the entire built PWA + Natural Earth II tiles + `offline-bundle.v1.json`, and falls back cleanly when offline.
+## Reversible Integration Switches
+- **Master Modules (Global Screening, 6×6 Uncertainty, XAI, Flight/History, Demos)**: Disable backend routes with `DEBRISWATCH_ENABLE_MASTER=0`.
+- **Re-entry & Ground Exposure**: Disable with `DEBRISWATCH_ENABLE_REENTRY=0` and `VITE_ENABLE_REENTRY=false`.

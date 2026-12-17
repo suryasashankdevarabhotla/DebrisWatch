@@ -1,0 +1,72 @@
+{
+  "timestampUtc": "2026-12-17T09:13:17.770Z",
+  "desktop": {
+    "initialLoadMs": 4626,
+    "footer": "15,806 satellites · Predicted positions Hover to inspect · Click to pin",
+    "fps": {
+      "frames": 4,
+      "fps": 1.8
+    },
+    "encounterPlaybackFps": {
+      "frames": 3,
+      "fps": 2.3
+    }
+  },
+  "workflows": {
+    "groupedOptions": {
+      "accordions": 4,
+      "items": 24
+    },
+    "globalScreening": {
+      "cachedRendered": "500 / 500 Valid 124,750 Pairs (100%) 14 Encounters 677.88 ms (0 excl, 0 dups)"
+    },
+    "uncertainty6x6": {
+      "summaryText": "Measured Uncertainty HIGH 1σ RTN Pos (m): 676.11 / 27000.54 / 143.93 2σ RTN Pos (m): 1352.22 / 54001.08 / 287.86 3σ RTN Pos (m): 2028.33 / 81001.62 / 431.79 1σ RTN Vel (m/s): 0.7117 / 1.105 / 0.1004 Cross-corr R↔Vt: -0.9951 · MC 1σ: 66.5%"
+    },
+    "demo5Iridium": {
+      "note": "Orbital collision at ~789 km altitude remained an orbital debris-cloud event. It did NOT produce an immediate ground impact at 72.5 N, 97.9 E.",
+      "elementsOk": true
+    },
+    "demo6Ers2": {
+      "note": "ESA documented natural uncontrolled re-entry at ~17:17 UTC ±15 min over the North Pacific. Exact surface impact or recovered fragment coordinates do NOT exist and are NOT fabricated."
+    },
+    "demo7Reentry": {
+      "sheetHeading": "SIM-SAT-4 (Fictional Exercise)"
+    },
+    "demo8Emergency": {
+      "badge": "RED · CRITICAL ANOMALY"
+    },
+    "encounterLab": {
+      "ok": true,
+      "demoCount": 8
+    }
+  },
+  "mobileEmulated": {
+    "viewport": "390x844",
+    "menuBtnSize": "46x46",
+    "horizontalOverflowPx": 0,
+    "fps": {
+      "frames": 51,
+      "fps": 46.4
+    }
+  },
+  "offlineReload": {
+    "precache": {
+      "names": [
+        "debriswatch-v1-075947b227f8"
+      ],
+      "entries": 426
+    },
+    "ok": true,
+    "demoCount": 8
+  },
+  "consoleErrors": [
+    "Failed to load resource: net::ERR_INTERNET_DISCONNECTED",
+    "Failed to load resource: net::ERR_INTERNET_DISCONNECTED",
+    "Failed to load resource: net::ERR_INTERNET_DISCONNECTED",
+    "Failed to load resource: net::ERR_INTERNET_DISCONNECTED"
+  ],
+  "pageErrors": [],
+  "httpFailures": [],
+  "onlineHttpFailures": []
+}

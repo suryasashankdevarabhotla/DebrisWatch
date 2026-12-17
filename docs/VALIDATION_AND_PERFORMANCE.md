@@ -1,13 +1,17 @@
 # DebrisWatch Validation and Performance Report
 
-This report records only directly observed test outcomes, reference comparisons, and measured timings from this repository's validation runs on Windows 11.
+This report records only directly observed test outcomes, reference comparisons, and measured timings from this repository's validation runs on Windows.
 
 ---
 
 ## 1. Scientific & Functional Validation (Backend `pytest`)
 
 Command executed: `.\.venv\Scripts\python.exe -m pytest backend\tests -v`
-Result: **36 passed, 0 failed** (`68.86 s`, schema `1.1.0`).
+Result: **60 passed, 0 failed** (`66.51 s`, schema `1.1.0`).
+
+Key added verification modules:
+- **`test_master_integration.py` (`8` tests)**: Full 6×6 CW STM propagation + cross-correlation growth (`R<->Vt`) + deterministic Monte Carlo validation; rejection of invalid/missing covariances (`Uncertainty Unavailable`); CCSDS CDM `m^2 -> km^2` conversion; orthonormal 6×6 RTN block transform; exact equivalence of spatial voxel global screening vs exhaustive pairwise brute force (`150` objects, `<=35 km`, `100%` pair coverage, `Pc unavailable`); 5-tier severity (`PURPLE` on disconnected telemetry, `RED` thermal anomaly + XAI); launch schedule honesty (`Tracking unavailable`), timing offset sensitivity (`+0s` vs `+90s`), **Iridium 33 × Cosmos 2251** (789 km orbital only) & **ERS-2** (unconfirmed recovery coords), Cyan **Point Nemo** & separated 2023 archive; FastAPI endpoints roundtrip.
+- **`test_reentry.py` (`12` tests)**: Refusal on insufficient properties, invalid covariance rejection, unsupported altitude stoppage, mass conservation (`Δm=0`), bimodal split footprints, antimeridian ±180° splitting, ocean vs unavailable coverage, exact LAEA deduplicated union, STALE RIG warning, and observation conflict/audit trails.
 
 ### Summary of Verified Reference & Edge Cases
 
@@ -57,26 +61,29 @@ Result: **36 passed, 0 failed** (`68.86 s`, schema `1.1.0`).
 ## 2. Frontend Unit & Browser E2E / Performance Measurements
 
 ### Frontend Unit Tests (`cd frontend && npm.cmd test`)
-- `tests/math.test.ts` (3 tests) + `tests/client.test.ts` (1 test) + `tests/v2.test.ts` (4 tests): **8 passed, 0 failed** (`2.12 s`).
+- `9` test files (`importTle`, `master`, `math`, `incidents`, `client`, `geography`, `reentry`, `v2`, `categories`): **32 passed, 0 failed** (`5.87 s`).
 
 ### Production Build (`npm.cmd run build`)
-- `dist/index.html`: `1.04 kB` (gzip `0.55 kB`)
-- `dist/assets/orbitWorker-*.js`: `23.91 kB` (ES module Web Worker with `satellite.js`)
-- `dist/assets/index-*.css`: `49.18 kB` (gzip `10.94 kB`)
-- `dist/assets/index-*.js`: `308.76 kB` + `343.85 kB` (gzip `111.39 kB` for lazy chunk)
-- `dist/assets/cesium-*.js`: `4,258.27 kB` (gzip `1,144.08 kB`)
-- Service worker precache manifest (`dist/sw.js`): **355 entries** (`debriswatch-v1-acb732d8298d`, including app shell, icons, Natural Earth II tiles, Cesium assets/workers, and `offline-bundle.v1.json` at `12,836.9 KB`, schema `1.1.0`).
+- `dist/index.html`: `1.04 kB` (gzip `0.54 kB`)
+- `dist/assets/reentryParse.worker-*.js`: `0.78 kB`
+- `dist/assets/world.worker-*.js`: `20.67 kB`
+- `dist/assets/orbitWorker-*.js`: `23.91 kB`
+- `dist/assets/globalScreening.worker-*.js`: `26.69 kB`
+- `dist/assets/index-*.css`: `74.43 kB` (gzip `17.17 kB`)
+- `dist/assets/index-*.js`: `308.76 kB` + `515.31 kB` (gzip `168.87 kB`)
+- `dist/assets/cesium-*.js`: `4,258.45 kB` (gzip `1,144.17 kB`)
+- Service worker precache manifest (`dist/sw.js`): **426 entries** (`debriswatch-v1-075947b227f8`, including `offline-bundle.v1.json` `12,854.0 KB` and `master-bundle.v1.json` `31.5 KB`).
 
-### Real Chrome E2E, Performance & Offline Measurements (`scripts/perf_e2e_verify.mjs`, `2026-12-11T06:10:15Z`)
+### Master Chrome E2E & Offline Verification (`scripts/master_e2e_verify.mjs`, `2026-12-17T09:13:17Z`)
 
-| Test Environment | Browser / Build | Resolution & Catalog Size | Quality Mode | Measured Result | Target Comparison |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Windows Desktop (3D WebGL)** | Chrome `158.0.8127.108` | `1440x900` · `32/32` plotted objects | `Balanced` | **`36.6 FPS`** (`92` frames / `2517 ms`), `catalogLoadMs: 3540` (`Local snapshot` via FastAPI), `0` horizontal overflow, `low-graphics` blur-off verified | Exceeds 30 FPS target |
-| **Emulated Android Phone (Portrait & Landscape)** | Chrome `158.0.8127.108` (DevTools mobile emulation, `hasTouch=true`) | `412x915` / `915x412` | `Fast` (auto-selected) | **`57.2 FPS`** (`143` frames / `2500 ms`), `44 px` touch targets, `398 px` visible globe, `0` horizontal overflow (`Summary`, `Orbit`, `Alerts (29)` tabs) | Exceeds 30 FPS target *(emulated)* |
-| **2D Fallback (`?mode=2d`)** | Chrome `158.0.8127.108` | `1440x900` | N/A (2D Canvas) | `2D Fallback Mode` badge, `Plotted: 32/32`, `SENTINEL-2B` search & pinned card verified | Verified |
-| **Critical 8/8 Interactive Workflows** | Chrome `158.0.8127.108` | `1440x900` & `412x915` | `Balanced` / `Fast` | First-screen onboarding, `ISS (ZARYA)` (`25544`) card, `Previous view` & dismiss, two-pass pair (`01:52:38Z` vs `06:15:20Z`), health dedup/unknown cause/expiry, Beta vs Alpha burn isolation & TCA `00:00:00` -> `Time since closest approach`, INR `₹2,300` calculator + negative rejection, Custom TLE -> `Reset` restore (`errors: []`) | `8/8` passed |
-| **Offline Smoke Test** | Chrome `158.0.8127.108` (`setOffline=true`, FastAPI stopped) | `1440x900` | `Balanced` | `Offline demo ready` observed; reloaded offline, `Saved simulation` label shown, `ISS (ZARYA)` search and all replays worked (`errors: []`) | Verified |
+| Verification Case | Configuration | Directly Observed Measurement | Notes |
+| :--- | :--- | :--- | :--- |
+| **Full Catalogue Rendering** | Chrome headless SwiftShader (`1366x820`) | `15,806 satellites` plotted cleanly, `initialLoadMs: 4626 ms`, `onlineHttpFailures: []` | Render-on-demand idle FPS `1.8`, Encounter Play `2.3 FPS` under CPU SwiftShader software WebGL rasterizer |
+| **Grouped 24-Item `•••` Menu & Subpanels** | Desktop `1366x820` | `4` accordion groups, `24` menu items; Global Screening `500/500 Valid · 124,750 Pairs (100%) · 14 Encounters · 677.88 ms`; 6×6 CW STM `Measured Uncertainty HIGH · Cross-corr R<->Vt: -0.9951 · MC 1σ: 66.5%` | `0` page errors |
+| **Hackathon Demos (DEMO 5–8) & Avoidance Lab** | Desktop `1366x820` | DEMO 5 Iridium orbital-only notice, DEMO 6 ERS-2 non-fabricated notice, DEMO 7 `SIM-SAT-4 (Fictional Exercise)` sheet, DEMO 8 `RED · CRITICAL ANOMALY` XAI badge, DEMO 2->3 `Stale` tracking switch | `0` console/HTTP failures while online |
+| **Emulated Android Mobile Portrait** | `390x844` (`hasTouch=true`, `Low` auto-preset) | **`46.4 FPS`**, `menuBtnSize: 46x46 px` (`>= 44 px`), `horizontalOverflowPx: 0` | Emulated mobile browser viewport |
+| **Offline PWA Smoke Test** | `setOffline(true)` + FastAPI stopped | `debriswatch-v1-075947b227f8` (`426` precached entries), reloaded cleanly offline with all `8/8` Hackathon Demos active | Verified without live backend |
 
-### Unverified / Scope Notes
-- **Physical Android Hardware & Live HTTPS Install Flow**: Mobile verification ran under Chrome headless mobile touch emulation (`412x915` and `915x412`), not on a physical Android phone or physical Microsoft Edge install prompt; live HTTPS hosting is needed for browser `beforeinstallprompt` installation on mobile devices.
-- **Custom TLE Live Screening**: Verified in both FastAPI `TestClient` (`422` on malformed checksum, `200` on valid SGP4 catalog) and desktop Chrome E2E (`Custom TLE -> Run Online SGP4 Screen -> Reset`); offline mode intentionally requires a live local FastAPI server for new custom TLE uploads.
+### Scope & Limitations Disclosed
+- Desktop Chrome E2E runs used `--enable-unsafe-swiftshader` CPU software rasterization inside headless verification; hardware GPU desktop rendering (`Balanced`/`High`) and physical Android device testing remain unmeasured in automated headless CI.
+- Physical Microsoft Edge / Android Chrome home-screen install prompts require serving `frontend/dist` over HTTPS (or localhost in an interactive browser window).

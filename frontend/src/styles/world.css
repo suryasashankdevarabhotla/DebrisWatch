@@ -724,3 +724,192 @@
     min-height: 44px;
   }
 }
+
+/* Master Integration grouped menu & subpanels */
+.dw-grouped-options {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.dw-demo-quickbar button {
+  width: 100%;
+  font-weight: 700;
+  background: linear-gradient(135deg, #104569, #0c2b46);
+  border-color: #38bdf866;
+}
+.dw-acc {
+  border: 1px solid #48698c44;
+  border-radius: 12px;
+  background: #0d1d30cc;
+  overflow: hidden;
+}
+.dw-acc summary {
+  cursor: pointer;
+  padding: 9px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #bde0ff;
+  letter-spacing: 0.25px;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.dw-acc summary::-webkit-details-marker {
+  display: none;
+}
+.dw-acc summary::after {
+  content: "▾";
+  font-size: 11px;
+  opacity: 0.8;
+}
+.dw-acc:not([open]) summary::after {
+  content: "▸";
+}
+.dw-acc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 7px 8px;
+}
+.dw-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dw-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: #b8d3e8;
+  line-height: 1.4;
+}
+.dw-subhead {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #8cc2eb;
+  margin-top: 2px;
+}
+.dw-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 6px;
+}
+.dw-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: #c5ddef;
+}
+.dw-row input,
+.dw-row select,
+.dw-subpanel textarea {
+  background: #081320;
+  color: #eef6ff;
+  border: 1px solid #355270;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+}
+.dw-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dw-btn-row button {
+  flex: 1 1 auto;
+  min-width: 64px;
+  justify-content: center;
+}
+.dw-card {
+  border: 1px solid #3a577866;
+  background: #0a1828e6;
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.dw-card small {
+  color: #b7d2e8;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.dw-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+  font-size: 11.5px;
+  color: #dbeeff;
+}
+.dw-scroll-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+.dw-list-btn {
+  text-align: left;
+  justify-content: space-between;
+  padding: 7px 9px !important;
+  height: auto !important;
+}
+.dw-list-btn span {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  color: inherit;
+}
+.dw-list-btn strong {
+  font-size: 12px;
+  color: #f0f8ff;
+}
+.dw-list-btn small {
+  font-size: 10.5px;
+  color: #9dc2e0;
+}
+.dw-list-btn i {
+  font-style: normal;
+  font-size: 11px;
+  color: #7dd3fc;
+}
+.dw-progress {
+  height: 6px;
+  border-radius: 99px;
+  background: #0d2136;
+  overflow: hidden;
+}
+.dw-progress > div {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #34d399);
+  transition: width 150ms ease;
+}
+.dw-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.dw-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: #143654;
+  border: 1px solid #38bdf855;
+  color: #bae6fd;
+}
+.dw-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #dceefe;
+  cursor: pointer;
+}
+.dw-ok { color: #6ee7b7; font-size: 11.5px; }
+.dw-err { color: #fda4af; font-size: 11.5px; margin: 0; }

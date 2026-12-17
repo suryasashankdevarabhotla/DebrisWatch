@@ -160,6 +160,9 @@ class ManeuverOption(BaseModel):
     selection_rationale: str
     post_trajectory_points: list[TrajectoryPoint]
     post_separation_series: list[SeparationSeriesPoint]
+    trajectory_color_role: Literal["yellow", "green", "red", "cyan"] = "cyan"
+    orbital_deviation_km: float = 0.0
+    operational_downtime_min: float = 0.0
 
 
 class AvoidanceAnalysis(BaseModel):
@@ -170,6 +173,8 @@ class AvoidanceAnalysis(BaseModel):
     recommendation_summary: str
     criterion_summary: str
     options: list[ManeuverOption] = Field(default_factory=list)
+    verification_included_objects: int = 0
+    verification_excluded_reasons: list[str] = Field(default_factory=list)
 
 
 class VariantComparisonRow(BaseModel):

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   damageLabels,
@@ -10,7 +10,47 @@ import {
   type Case,
 } from "../engine/incidents";
 import { intervalText, type WorldEvent } from "../engine/world";
+import { downloadReportFile } from "../engine/reports";
 import "../styles/incidents.css";
+
+function playAlertChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.05, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.26);
+  } catch {
+    // Audio playback blocked or unavailable in headless browser
+  }
+}
+
+function severity5For(entry: Incident, connected: boolean): { tier: "GREEN" | "YELLOW" | "ORANGE" | "RED" | "PURPLE"; label: string } {
+  if (entry.system) return { tier: "PURPLE", label: "PURPLE · Insufficient Telemetry" };
+  if (entry.approach) {
+    return entry.approach.km <= 0.15
+      ? { tier: "RED", label: "RED · Critical Review" }
+      : { tier: "ORANGE", label: "ORANGE · Warning Review" };
+  }
+  const h = entry.health;
+  if (!h) return { tier: "GREEN", label: "GREEN · Normal" };
+  if (!connected && h.r.norad_id !== 0 && h.metrics.length === 0) {
+    return { tier: "PURPLE", label: "PURPLE · Telemetry Disconnected" };
+  }
+  const m0 = h.metrics[0];
+  if (m0?.violated) return h.kind === "observed" ? { tier: "RED", label: "RED · Critical Anomaly" } : { tier: "ORANGE", label: "ORANGE · Warning" };
+  if (m0?.projected) return { tier: "YELLOW", label: "YELLOW · Advisory" };
+  return { tier: "GREEN", label: "GREEN · Normal" };
+}
 
 export type Incident = {
   key: string;
@@ -248,6 +288,23 @@ function HealthBody({
             : "Verify recovery with new readings before closing the incident."}
         </p>
       </div>
+      <div className="sim-block" style={{ marginTop: 8 }}>
+        <b>Recovery alternatives comparison (Educational)</b>
+        <div className="pass-grid">
+          <span>
+            <small>No intervention</small>
+            Remains out of bounds
+          </span>
+          <span>
+            <small>Load Shed (-35%)</small>
+            Est. 4.2 min recovery
+          </span>
+          <span>
+            <small>Sun-Safe Hold</small>
+            Est. 3.1 min · Payload off
+          </span>
+        </div>
+      </div>
       <div className="incident-footnote">
         {r.source} · {fullTime(Date.parse(r.observed))}
         <br />
@@ -323,6 +380,8 @@ export function IncidentPanel({
   const [large, enlarge] = useState(false);
   const [chosen, choose] = useState<string | null>(null);
   const [collapsed, collapse] = useState<string | null>(null);
+  const [soundOn, setSoundOn] = useState(false);
+  const lastSoundSigRef = useRef("");
   const [host, setHost] = useState<Element | null>(null);
   useEffect(() => {
     const watch = () => setHost(document.querySelector("dialog[open]"));
@@ -345,9 +404,41 @@ export function IncidentPanel({
     choose(null);
     collapse(null);
     enlarge(false);
-  }, [signature]);
+    if (soundOn && signature && signature !== lastSoundSigRef.current) {
+      lastSoundSigRef.current = signature;
+      playAlertChime();
+    }
+  }, [signature, soundOn]);
   if (!entry) return null;
   const { health: h, approach: e, system } = entry;
+  const sev = severity5For(entry, connected);
+
+  function exportIncidentReport(fmtType: "json" | "pdf") {
+    const generatedUtc = new Date().toISOString();
+    downloadReportFile(
+      `DebrisWatch_Incident_${entry.key.slice(0, 24)}`,
+      fmtType,
+      {
+        kind: "incident",
+        title: title,
+        summaryRows: [
+          { label: "Severity Tier", value: sev.label },
+          { label: "Category", value: kind },
+          { label: "Feed Status", value: connected ? "Operator telemetry connected" : "Disconnected / Simulated demo" },
+          { label: "Cause Status", value: h?.r.cause || "Cause under investigation / unconfirmed" },
+        ],
+        rawObject: entry,
+      },
+      {
+        generatedUtc,
+        source: h?.r.source || (e ? "CelesTrak SOCRATES" : "DebrisWatch Monitor"),
+        modelVersion: "DebrisWatch-Incident-v2.0",
+        classification: h?.r.norad_id === 0 ? "FICTIONAL EDUCATIONAL SIMULATION" : "OPERATOR / PUBLIC ALERT",
+        assumptions: ["Five-minute projection holds latest slope/reading constant cleanly.", "Telemetry limits from operator input."],
+        limitations: ["Monitoring alerts never transmit spacecraft commands or imply unverified hardware damage."],
+      }
+    );
+  }
   const title = h
     ? h.r.issue ||
       (h.kind === "forecast"
@@ -384,9 +475,22 @@ export function IncidentPanel({
     >
       <header>
         <div role="alert" aria-atomic="true">
-          <small>{kind}</small>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 4 }}>
+            <span className={"sev5-badge sev5-" + sev.tier.toLowerCase()}>{sev.label}</span>
+            <small style={{ marginBottom: 0 }}>{kind}</small>
+          </div>
           <h2>{title}</h2>
         </div>
+        {!hide && (
+          <button
+            className="sound-toggle"
+            aria-label={soundOn ? "Mute alert tone" : "Enable alert tone"}
+            title={soundOn ? "Sound alerts ON" : "Sound alerts muted"}
+            onClick={() => setSoundOn((s) => !s)}
+          >
+            {soundOn ? "🔔" : "🔕"}
+          </button>
+        )}
         {!hide && (
           <button
             className="resize-incident"
@@ -425,24 +529,48 @@ export function IncidentPanel({
         </div>
       )}
       {!hide && (
-        <footer>
-          <span>
-            {index + 1} of {items.length}
-          </span>
-          {items.length > 1 && (
-            <button
-              onClick={() => choose(items[(index + 1) % items.length].key)}
-            >
-              Next
+        <>
+          <div className="incident-actions-strip">
+            {(h?.r.norad_id && h.r.norad_id > 0) || e ? (
+              <button
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent("dw-focus-satellite", {
+                      detail: { noradId: h?.r.norad_id ?? e?.a },
+                    })
+                  )
+                }
+              >
+                View satellite
+              </button>
+            ) : null}
+            <button type="button" onClick={() => exportIncidentReport("pdf")}>
+              Download PDF
             </button>
-          )}
-          <button
-            aria-label="Acknowledge alert"
-            onClick={() => dismiss(entry.key)}
-          >
-            Acknowledge
-          </button>
-        </footer>
+            <button type="button" onClick={() => exportIncidentReport("json")}>
+              JSON
+            </button>
+          </div>
+          <footer>
+            <span>
+              {index + 1} of {items.length}
+            </span>
+            {items.length > 1 && (
+              <button
+                onClick={() => choose(items[(index + 1) % items.length].key)}
+              >
+                Next
+              </button>
+            )}
+            <button
+              aria-label="Acknowledge alert"
+              onClick={() => dismiss(entry.key)}
+            >
+              Acknowledge
+            </button>
+          </footer>
+        </>
       )}
     </section>
   );

@@ -113,6 +113,7 @@ export function GlobeView({
   const entityMapRef = useRef<Map<string, Cesium.Entity>>(new Map());
   const selectedRingRef = useRef<Cesium.Entity | null>(null);
   const maneuverEntityRef = useRef<Cesium.Entity | null>(null);
+  const compareEntitiesRef = useRef<Cesium.Entity[]>([]);
   const encounterEntitiesRef = useRef<Cesium.Entity[]>([]);
   const cameraHistoryRef = useRef<SavedCameraPose[]>([]);
   const lastHoveredIdRef = useRef<string | null>(null);
@@ -311,6 +312,7 @@ export function GlobeView({
     entityMapRef.current.clear();
     selectedRingRef.current = null;
     maneuverEntityRef.current = null;
+    compareEntitiesRef.current = [];
     encounterEntitiesRef.current = [];
 
     for (const obj of scenario.objects) {
@@ -421,7 +423,8 @@ export function GlobeView({
     viewer.scene.requestRender();
   }, [selectedObjectId, selectedOrbitRing, viewerReady]);
 
-  // Highlight selected avoidance maneuver before/after track (only when scenario supports avoidance)
+  // Highlight selected avoidance maneuver AND simultaneously display comparison trajectories
+  // (Yellow = Original Baseline, Green = Accepted/Recommended, Red = Rejected/High-Risk, Cyan = Comparison)
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
@@ -429,6 +432,43 @@ export function GlobeView({
     if (maneuverEntityRef.current) {
       viewer.entities.remove(maneuverEntityRef.current);
       maneuverEntityRef.current = null;
+    }
+    for (const ent of compareEntitiesRef.current) {
+      viewer.entities.remove(ent);
+    }
+    compareEntitiesRef.current = [];
+
+    const activeAvoidance =
+      (selectedAlert && scenario.avoidance_by_alert?.[selectedAlert.alert_id]) || scenario.avoidance;
+    const allOpts = activeAvoidance?.options ?? [];
+
+    const roleHex = (opt: ManeuverOption): string => {
+      if (opt.trajectory_color_role === "yellow" || opt.is_baseline) return "#fbbf24";
+      if (opt.trajectory_color_role === "green" || opt.status === "RECOMMENDED") return "#10b981";
+      if (opt.trajectory_color_role === "red" || opt.status === "REJECTED") return "#f43f5e";
+      return "#38bdf8";
+    };
+
+    for (const opt of allOpts) {
+      if (selectedOption && opt.option_id === selectedOption.option_id && !opt.is_baseline) continue;
+      if (!opt.post_trajectory_points || opt.post_trajectory_points.length < 2) continue;
+      const slice = opt.post_trajectory_points.slice(0, Math.min(opt.post_trajectory_points.length, 130));
+      const carts = slice.map(
+        (pt) => new Cesium.Cartesian3(pt.ecef_km[0] * 1000, pt.ecef_km[1] * 1000, pt.ecef_km[2] * 1000)
+      );
+      const col = Cesium.Color.fromCssColorString(roleHex(opt)).withAlpha(opt.is_baseline ? 0.85 : 0.62);
+      const ent = viewer.entities.add({
+        id: `__compare_traj_${opt.option_id}__`,
+        name: `${opt.label} Comparison`,
+        polyline: {
+          positions: carts,
+          width: opt.is_baseline ? 2.2 : 1.7,
+          material: opt.is_baseline
+            ? col
+            : new Cesium.PolylineDashMaterialProperty({ color: col, dashLength: 10 }),
+        },
+      });
+      compareEntitiesRef.current.push(ent);
     }
 
     if (selectedOption && !selectedOption.is_baseline && selectedOption.post_trajectory_points.length > 0) {
@@ -443,10 +483,7 @@ export function GlobeView({
       const mCart = slice.map(
         (pt) => new Cesium.Cartesian3(pt.ecef_km[0] * 1000, pt.ecef_km[1] * 1000, pt.ecef_km[2] * 1000)
       );
-      const isRejected = selectedOption.status === "REJECTED";
-      const color = isRejected
-        ? Cesium.Color.fromCssColorString("#fb7185")
-        : Cesium.Color.fromCssColorString("#10b981");
+      const color = Cesium.Color.fromCssColorString(roleHex(selectedOption));
 
       maneuverEntityRef.current = viewer.entities.add({
         id: "__maneuver_preview__",
@@ -455,7 +492,7 @@ export function GlobeView({
         billboard: {
           image: MARKER_DATA_URIS.CIVILIAN_SATELLITE,
           color: color.withAlpha(0.95),
-          scale: 0.9,
+          scale: 0.92,
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
         },
         label: {
@@ -469,7 +506,7 @@ export function GlobeView({
         },
         polyline: {
           positions: mCart,
-          width: 2.6,
+          width: 3.0,
           material: new Cesium.PolylineDashMaterialProperty({
             color,
             dashLength: 14,
@@ -479,7 +516,7 @@ export function GlobeView({
     }
 
     viewer.scene.requestRender();
-  }, [scenario.window_start_utc, selectedOption, viewerReady]);
+  }, [scenario.window_start_utc, scenario.avoidance, scenario.avoidance_by_alert, selectedAlert, selectedOption, viewerReady]);
 
   // Encounter overlays + synchronized UTC clock update
   useEffect(() => {

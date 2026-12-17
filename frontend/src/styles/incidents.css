@@ -267,3 +267,34 @@
     min-height: 44px;
   }
 }
+.sev5-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+.sev5-green { background: #064e3b; color: #6ee7b7; border: 1px solid #10b98188; }
+.sev5-yellow { background: #713f12; color: #fde047; border: 1px solid #eab30888; }
+.sev5-orange { background: #7c2d12; color: #fdba74; border: 1px solid #f9731688; }
+.sev5-red { background: #7f1d1d; color: #fca5a5; border: 1px solid #ef4444aa; }
+.sev5-purple { background: #4c1d95; color: #ddd6fe; border: 1px solid #a855f7aa; }
+.incident-actions-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 15px 4px;
+  border-top: 1px solid #31455b66;
+}
+.incident-actions-strip button {
+  padding: 5px 9px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+.sound-toggle {
+  font-size: 14px !important;
+  padding: 3px 8px !important;
+}

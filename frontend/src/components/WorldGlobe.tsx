@@ -3,6 +3,32 @@ import { flyCameraToReentry, useReentryOverlay } from "./ReentryOverlay";
 import { ReentryMenu, ReentryResultsSheet } from "./ReentryPanel";
 import { isReentryFeatureEnabled } from "../engine/reentryConfig";
 import { loadReentryBundle } from "../engine/reentryClient";
+import {
+  loadMasterDemoBundle,
+  type MasterDemoBundle,
+  type UncertaintySummary,
+  type WorkerScreeningReport,
+} from "../engine/masterClient";
+import {
+  useMasterGlobeOverlays,
+  type HistoricalErs2Replay,
+  type HistoricalIridiumReplay,
+  type LaunchCorridorVisual,
+  type PerformancePreset,
+  type UncertaintyVisualState,
+} from "./MasterOverlays";
+import {
+  FlightLaunchPanel,
+  GlobalScreeningPanel,
+  GroupedOptionsMenu,
+  HackathonDemosPanel,
+  HistoryEventsPanel,
+  type MasterPage,
+  OceanMarksPanel,
+  PerformancePresetControl,
+  ReportsHubPanel,
+  UncertaintyPanel,
+} from "./MasterMenus";
 import type {
   GroundMode,
   ObservationUpdateReport,
@@ -59,17 +85,7 @@ function FeedStamp({ stamp }: { stamp?: string }) {
     </>
   );
 }
-type Page =
-  | "Map & places"
-  | "Categories"
-  | "Flight & re-entry"
-  | "Ground"
-  | "Options"
-  | "Find a satellite"
-  | "Alerts"
-  | "Display"
-  | "Sources"
-  | "Encounter lab";
+type Page = MasterPage;
 type DashboardProps = {
   openLab: (id: string, use2dMode?: boolean) => void;
   dialog: (kind: "install" | "attribution" | "custom-tle") => void;
@@ -247,10 +263,67 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
   const [timelineIndex, setTimelineIndex] = useState<number>(0);
   const [showReentrySheet, setShowReentrySheet] = useState<boolean>(false);
 
+  const [masterBundle, setMasterBundle] = useState<MasterDemoBundle | null>(null);
+  const [perfPreset, setPerfPreset] = useState<PerformancePreset>(() =>
+    typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)")?.matches ? "Low" : "Balanced"
+  );
+  const [screeningReport, setScreeningReport] = useState<WorkerScreeningReport | null>(null);
+  const [uncertaintySummary, setUncertaintySummary] = useState<UncertaintySummary | null>(null);
+  const [uncertaintyVis, setUncertaintyVis] = useState<UncertaintyVisualState | null>(null);
+  const [showPointNemo, setShowPointNemo] = useState<boolean>(true);
+  const [showArchive2023Rigs, setShowArchive2023Rigs] = useState<boolean>(false);
+  const [showReentryHeatmap, setShowReentryHeatmap] = useState<boolean>(true);
+  const [iridiumReplay, setIridiumReplay] = useState<HistoricalIridiumReplay | null>(null);
+  const [ers2Replay, setErs2Replay] = useState<HistoricalErs2Replay | null>(null);
+  const [launchCorridor, setLaunchCorridor] = useState<LaunchCorridorVisual | null>(null);
+  const [historyScrub, setHistoryScrub] = useState<number>(0.55);
+
   const activeContour = useMemo(() => {
     const cs = reentryResult?.footprint.contours ?? [];
     return cs.find((c) => c.level_label === reentryContourLevel) ?? cs[cs.length - 1] ?? null;
   }, [reentryResult, reentryContourLevel]);
+
+  const activeSatCoords = useMemo((): { name: string; xyz: [number, number, number] } | null => {
+    if (!catalog?.rows.length || !frame?.xyz) return null;
+    const idx = pinned ?? catalog.rows.findIndex((r) => Number(r.NORAD_CAT_ID) === 25544);
+    const useIdx = idx >= 0 ? idx : 0;
+    const x = frame.xyz[useIdx * 3];
+    const y = frame.xyz[useIdx * 3 + 1];
+    const z = frame.xyz[useIdx * 3 + 2];
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+    return {
+      name: catalog.rows[useIdx]?.OBJECT_NAME || `NORAD ${catalog.rows[useIdx]?.NORAD_CAT_ID}`,
+      xyz: [x, y, z],
+    };
+  }, [catalog, frame, pinned]);
+
+  useEffect(() => {
+    let active = true;
+    loadMasterDemoBundle()
+      .then(({ bundle }) => {
+        if (!active) return;
+        setMasterBundle(bundle);
+        if (bundle.cached_global_screening) setScreeningReport((prev) => prev ?? bundle.cached_global_screening);
+        if (bundle.sample_uncertainty_6x6) setUncertaintySummary((prev) => prev ?? bundle.sample_uncertainty_6x6);
+      })
+      .catch(() => {
+        // offline bundle missing only in non-bundled unit test mocks
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onFocusEvt = (ev: Event) => {
+      const norad = (ev as CustomEvent<{ noradId?: number }>).detail?.noradId;
+      if (!norad || !catalog?.rows) return;
+      const i = catalog.rows.findIndex((r) => Number(r.NORAD_CAT_ID) === norad);
+      if (i >= 0) focus(i);
+    };
+    window.addEventListener("dw-focus-satellite", onFocusEvt);
+    return () => window.removeEventListener("dw-focus-satellite", onFocusEvt);
+  });
 
   useReentryOverlay(viewer, ready, {
     active: reentryEnabled && !!reentryResult,
@@ -259,6 +332,22 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
     obsUpdate: reentryObsUpdate,
     showExerciseSamples,
     timelineIndex,
+  });
+
+  useMasterGlobeOverlays({
+    viewer,
+    ready,
+    perfPreset,
+    uncertaintyVis,
+    oceanMarks: masterBundle?.ocean_marks ?? null,
+    showPointNemo,
+    showArchive2023Rigs,
+    reentryHeatmapResult: reentryResult,
+    showReentryHeatmap,
+    iridiumReplay,
+    ers2Replay,
+    launchCorridor,
+    historyScrubFraction: historyScrub,
   });
 
   useEffect(() => {
@@ -287,6 +376,90 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
     setShowReentrySheet(false);
     setShowExerciseSamples(false);
     setTimelineIndex(0);
+    setUncertaintyVis(null);
+    setIridiumReplay(null);
+    setErs2Replay(null);
+    setLaunchCorridor(null);
+  }
+
+  function flyToDeg(lat: number, lon: number, altM: number) {
+    const v = viewer.current;
+    if (!v || v.isDestroyed()) return;
+    home.current = false;
+    v.camera.cancelFlight();
+    v.camera.flyTo({
+      destination: C.Cartesian3.fromDegrees(lon, lat, altM),
+      duration: matchMedia("(prefers-reduced-motion:reduce)").matches ? 0 : 1.05,
+    });
+  }
+
+  function focusNoradId(noradId: number) {
+    const i = catalog?.rows.findIndex((r) => Number(r.NORAD_CAT_ID) === noradId) ?? -1;
+    if (i >= 0) focus(i);
+  }
+
+  async function runHackathonDemo(demoId: string) {
+    if (demoId === "demo-1") return openLab("replay-1-harmless-crossing");
+    if (demoId === "demo-2") return openLab("replay-2-critical-conjunction");
+    if (demoId === "demo-3") return openLab("replay-3-degraded-tracking");
+    if (demoId === "demo-4") {
+      clearReentry();
+      setPage("Launch monitor");
+      setLaunchCorridor({
+        mission_name: "DEMO 4 — Liftoff +0s Baseline Corridor",
+        timing_offset_s: 0,
+        points: Array.from({ length: 10 }, (_, k) => ({
+          t_offset_s: k * 60,
+          lat_deg: 13.7 + k * 0.65,
+          lon_deg: 80.2 + k * 1.45,
+          alt_km: 5 + k * 46,
+        })),
+      });
+      flyToDeg(16.5, 85.0, 2_900_000);
+      return;
+    }
+    if (demoId === "demo-5" && masterBundle?.historical_iridium_cosmos) {
+      clearReentry();
+      setIridiumReplay(masterBundle.historical_iridium_cosmos);
+      setHistoryScrub(0.5);
+      setPage("Historical events");
+      flyToDeg(72.51, 97.88, 3_600_000);
+      return;
+    }
+    if (demoId === "demo-6" && masterBundle?.historical_ers2_reentry) {
+      clearReentry();
+      setErs2Replay(masterBundle.historical_ers2_reentry);
+      setHistoryScrub(0.65);
+      setPage("Historical events");
+      flyToDeg(36.1, -154.5, 4_200_000);
+      return;
+    }
+    if (demoId === "demo-7") {
+      clearReentry();
+      const b = reentryBundle ?? (await loadReentryBundle()).bundle;
+      if (b) {
+        setReentryBundle(b);
+        const coastal = b.presets["sim-coastal-kakinada"] ?? Object.values(b.presets)[0];
+        const compatibleObs =
+          b.precomputed_observation_updates["compatible"] ??
+          Object.values(b.precomputed_observation_updates)[0] ??
+          null;
+        if (coastal) {
+          setReentryResult(coastal);
+          setReentryObsUpdate(compatibleObs);
+          setReentryMode("simulation");
+          setShowReentrySheet(true);
+          setPage("Ground");
+          const v = viewer.current;
+          if (v) flyCameraToReentry(v, coastal);
+        }
+      }
+      return;
+    }
+    if (demoId === "demo-8") {
+      setPage(null);
+      simulate("fault");
+    }
   }
   useEffect(() => {
     const ac = new AbortController();
@@ -786,8 +959,14 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
           )}
           {page === "Flight & re-entry" && reentryEnabled && (
             <>
+              <button onClick={() => setPage("Launch monitor")}>
+                10. Rocket Launch Monitoring &amp; Timing <span>›</span>
+              </button>
+              <button onClick={() => setPage("Historical events")}>
+                11. Historical Events (Iridium-33 / ERS-2) <span>›</span>
+              </button>
               <button onClick={() => setPage("Ground")}>
-                Ground (Survival, Footprint &amp; Exposure) <span>↗</span>
+                12–16. Atmospheric Re-entry &amp; Ground Exposure <span>↗</span>
               </button>
               <p>
                 Evaluate component survival, Monte Carlo ground envelopes,
@@ -833,73 +1012,133 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
             />
           )}
           {page === "Options" && (
-            <>
-              <button onClick={() => setPage("Map & places")}>
-                Map &amp; places <span>↗</span>
-              </button>
-              {reentryEnabled && (
-                <button onClick={() => setPage("Flight & re-entry")}>
-                  Flight &amp; re-entry <span>›</span>
-                </button>
-              )}
-              <button onClick={() => setPage("Categories")}>
-                Satellite categories{" "}
-                <span className="key-preview">
-                  {(
-                    [
-                      "defence",
-                      "agriculture",
-                      "mapping",
-                      "communications",
-                    ] as Group[]
-                  ).map((k) => (
-                    <KeyDot key={k} group={k} />
-                  ))}
-                </span>
-              </button>
-              <button onClick={() => setPage("Find a satellite")}>
-                Satellite search <kbd>/</kbd>
-              </button>
-              <button onClick={() => alerts()}>
-                Alerts &amp; satellite health <span>{alarmCount || "›"}</span>
-              </button>
-              <button onClick={reset}>Show whole Earth</button>
-              <button onClick={() => setPage("Encounter lab")}>
-                Collision analysis &amp; simulation <span>›</span>
-              </button>
-              <button onClick={() => openDialog("custom-tle")}>
-                Custom TLE upload
-              </button>
-              <button onClick={() => setPage("Display")}>
-                Display &amp; trajectory <span>›</span>
-              </button>
-              {document.fullscreenEnabled && (
-                <button
-                  onClick={async () => {
-                    try {
-                      if (full) await document.exitFullscreen();
-                      else await document.documentElement.requestFullscreen();
-                      setPage(null);
-                    } catch {
-                      setFullscreenError(true);
-                    }
-                  }}
-                >
-                  {full ? "Exit full screen" : "Full screen"}
-                </button>
-              )}
-              {fullscreenError && (
-                <small role="status">
-                  Use your browser’s full-screen control.
-                </small>
-              )}
-              <button onClick={() => setPage("Sources")}>
-                Data &amp; sources <span>›</span>
-              </button>
-              <button onClick={() => openDialog("install")}>
-                Install &amp; offline status
-              </button>
-            </>
+            <GroupedOptionsMenu
+              masterBundle={masterBundle}
+              catalogCount={catalog?.rows.length ?? 0}
+              categoryActiveCount={selected.size}
+              alarmCount={alarmCount}
+              fullscreen={full}
+              navigate={(p) => setPage(p)}
+              openDialog={openDialog}
+              openLab={openLab}
+              toggleFullscreen={async () => {
+                try {
+                  if (full) await document.exitFullscreen();
+                  else await document.documentElement.requestFullscreen();
+                  setPage(null);
+                } catch {
+                  setFullscreenError(true);
+                }
+              }}
+              resetEarth={reset}
+              closeMenu={() => setPage(null)}
+              runHackathonDemo={runHackathonDemo}
+            />
+          )}
+          {page === "Options" && fullscreenError && (
+            <small role="status">Use your browser’s full-screen control.</small>
+          )}
+          {page === "Global screening" && (
+            <GlobalScreeningPanel
+              catalogRows={catalog?.rows ?? []}
+              report={screeningReport}
+              setReport={setScreeningReport}
+              onFocusNorad={(nid) => {
+                focusNoradId(nid);
+                setPage(null);
+              }}
+            />
+          )}
+          {page === "Uncertainty" && (
+            <UncertaintyPanel
+              sampleBundle={masterBundle}
+              summary={uncertaintySummary}
+              setSummary={setUncertaintySummary}
+              activeSatName={activeSatCoords?.name ?? "ISS (ZARYA)"}
+              activeSatXyz={activeSatCoords?.xyz ?? null}
+              onShow3DEllipsoid={(vis) => {
+                setUncertaintyVis(vis);
+                if (vis && viewer.current && !viewer.current.isDestroyed()) {
+                  home.current = false;
+                  const pt = C.Cartesian3.fromElements(
+                    vis.xyzMeters[0],
+                    vis.xyzMeters[1],
+                    vis.xyzMeters[2],
+                  );
+                  viewer.current.camera.flyToBoundingSphere(
+                    new C.BoundingSphere(pt, 1),
+                    {
+                      duration: matchMedia("(prefers-reduced-motion:reduce)").matches ? 0 : 0.7,
+                      offset: new C.HeadingPitchRange(0, -1.48, 3200000),
+                    },
+                  );
+                }
+              }}
+            />
+          )}
+          {page === "Ocean marks" && (
+            <OceanMarksPanel
+              bundle={masterBundle}
+              showPointNemo={showPointNemo}
+              setShowPointNemo={setShowPointNemo}
+              showArchive2023Rigs={showArchive2023Rigs}
+              setShowArchive2023Rigs={setShowArchive2023Rigs}
+              onFlyToDeg={flyToDeg}
+            />
+          )}
+          {page === "Launch monitor" && (
+            <FlightLaunchPanel
+              bundle={masterBundle}
+              onVisualizeCorridor={(v, scrub) => {
+                setIridiumReplay(null);
+                setErs2Replay(null);
+                setLaunchCorridor(v);
+                if (scrub !== undefined) setHistoryScrub(scrub);
+                if (v) flyToDeg(16.5, 85.0, 2_900_000);
+              }}
+              onFocusNorad={(nid) => {
+                focusNoradId(nid);
+                setPage(null);
+              }}
+            />
+          )}
+          {page === "Historical events" && (
+            <HistoryEventsPanel
+              bundle={masterBundle}
+              scrub={historyScrub}
+              setScrub={setHistoryScrub}
+              activeMode={iridiumReplay ? "iridium" : ers2Replay ? "ers2" : null}
+              onSelectIridium={(rep) => {
+                setErs2Replay(null);
+                setLaunchCorridor(null);
+                setIridiumReplay(rep);
+                flyToDeg(72.51, 97.88, 3_600_000);
+              }}
+              onSelectErs2={(rep) => {
+                setIridiumReplay(null);
+                setLaunchCorridor(null);
+                setErs2Replay(rep);
+                flyToDeg(36.1, -154.5, 4_200_000);
+              }}
+              onClearAll={() => {
+                setIridiumReplay(null);
+                setErs2Replay(null);
+              }}
+            />
+          )}
+          {page === "Hackathon demos" && (
+            <HackathonDemosPanel
+              bundle={masterBundle}
+              onRunDemo={(id) => void runHackathonDemo(id)}
+            />
+          )}
+          {page === "Reports & analytics" && (
+            <ReportsHubPanel
+              masterBundle={masterBundle}
+              screeningReport={screeningReport}
+              uncertaintySummary={uncertaintySummary}
+              activeSatName={activeSatCoords?.name ?? null}
+            />
           )}
           {page === "Categories" && (
             <CategoryMenu
@@ -1004,6 +1243,12 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
                 />{" "}
                 Show 30-minute trajectory
               </label>
+              <PerformancePresetControl
+                preset={perfPreset}
+                setPreset={setPerfPreset}
+                showHeatmap={showReentryHeatmap}
+                setShowHeatmap={setShowReentryHeatmap}
+              />
               <button onClick={reset}>Show whole Earth</button>
             </>
           )}

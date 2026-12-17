@@ -299,6 +299,15 @@ def evaluate_avoidance_options(
             4,
         )
 
+        color_role: str = "yellow" if spec.is_baseline else ("red" if status == "REJECTED" else "cyan")
+        orb_dev_km = round(
+            float(dv_mag * max(0.0, (orig_tca_off - spec.burn_offset_s)) / 1000.0)
+            if (not spec.is_baseline and spec.burn_offset_s is not None and orig_tca_off is not None)
+            else 0.0,
+            3,
+        )
+        downtime_min = 0.0 if spec.is_baseline else (1.5 if spec.mission_impact_acceptable else 12.0)
+
         evaluated.append(
             ManeuverOption(
                 option_id=spec.option_id,
@@ -333,6 +342,9 @@ def evaluate_avoidance_options(
                 selection_rationale=rationale,
                 post_trajectory_points=traj_pts,
                 post_separation_series=sep_series,
+                trajectory_color_role=color_role,
+                orbital_deviation_km=orb_dev_km,
+                operational_downtime_min=downtime_min,
             )
         )
 
@@ -345,6 +357,7 @@ def evaluate_avoidance_options(
         )
         recommended_id = best.option_id
         best.status = "RECOMMENDED"
+        best.trajectory_color_role = "green"
         best.selection_rationale = (
             f"Recommended (lowest-cost qualifying option at {best.delta_v_magnitude_m_s:.2f} m/s delta-v): "
             f"raises separation to {best.post_min_separation_km:.3f} km ({best.post_pc_label}, "
@@ -374,6 +387,9 @@ def evaluate_avoidance_options(
         f"delta-v <= {constraints.max_delta_v_m_s:.2f} m/s, zero secondary violations; select lowest delta-v."
     )
 
+    included_sec = sum(1 for oid in secondary_objects if oid != target_secondary_id)
+    excluded_notes = [f"{target_secondary_id}: primary encounter target verified directly, not double-counted as secondary."]
+
     return AvoidanceAnalysis(
         supported=True,
         target_alert_id=target_alert_id,
@@ -381,4 +397,6 @@ def evaluate_avoidance_options(
         recommendation_summary=summary,
         criterion_summary=criterion_summary,
         options=evaluated,
+        verification_included_objects=included_sec,
+        verification_excluded_reasons=excluded_notes,
     )

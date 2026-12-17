@@ -153,8 +153,14 @@ def post_evaluate_health_feed(payload: HealthFeedEvalRequest) -> HealthFeedEvalu
     )
 
 
+import os
 from .world import router as world_router
 from .reentry.router import router as reentry_router
 
 app.include_router(world_router)
 app.include_router(reentry_router)
+
+if os.environ.get("DEBRISWATCH_ENABLE_MASTER", "1") != "0":
+    from .master_router import master_router
+
+    app.include_router(master_router)

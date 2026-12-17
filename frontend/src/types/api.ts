@@ -151,6 +151,9 @@ export interface ManeuverOption {
   selection_rationale: string;
   post_trajectory_points: TrajectoryPoint[];
   post_separation_series: SeparationSeriesPoint[];
+  trajectory_color_role?: "yellow" | "green" | "red" | "cyan";
+  orbital_deviation_km?: number;
+  operational_downtime_min?: number;
 }
 
 type boolFallback = boolean;
@@ -163,6 +166,8 @@ export interface AvoidanceAnalysis {
   recommendation_summary: string;
   criterion_summary: string;
   options: ManeuverOption[];
+  verification_included_objects?: number;
+  verification_excluded_reasons?: string[];
 }
 
 export interface VariantComparisonRow {

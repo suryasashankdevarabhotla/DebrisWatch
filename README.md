@@ -58,11 +58,13 @@ DebrisWatch is an installable, offline-capable civilian orbital-traffic and coll
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 
-# Run all 36 scientific, validation, health telemetry, and API tests
+# Run all 60 scientific, validation, uncertainty, screening, XAI, reentry, and API tests
 .\.venv\Scripts\python.exe -m pytest backend\tests -v
 
-# Optional: refresh the precomputed offline snapshot bundle from the validated engine
+# Regenerate precomputed offline snapshot bundles
 .\.venv\Scripts\python.exe scripts\generate_offline_bundle.py
+.\.venv\Scripts\python.exe scripts\generate_master_bundle.py
+.\.venv\Scripts\python.exe scripts\generate_reentry_practice.py
 ```
 
 ### 2. Frontend Setup, Unit Tests & Production PWA Build
@@ -123,15 +125,18 @@ Start-Process "http://127.0.0.1:4173"
 
 ```powershell
 node scripts\perf_e2e_verify.mjs
+node scripts\master_e2e_verify.mjs
 ```
 
 ---
 
 ## Documentation Index
 
-- [**Start Here (Windows Launch & Re-entry Walkthrough)**](START_HERE.md)
+- [**Start Here (24-Item Grouped Options Menu & Windows Launch)**](START_HERE.md)
+- [Mathematical & Physical Models Reference](docs/MATHEMATICAL_MODELS.md)
+- [FastAPI & Offline API Contract](docs/API.md)
+- [Collision Screening & Global Voxel Guide](docs/SCREENING.md)
 - [Re-entry & Ground Exposure Model & Limitations](docs/REENTRY.md)
-- [60-Second Judge Demonstration Script](docs/JUDGE_DEMO_60SEC.md)
 - [Architecture & Mermaid Diagram](docs/ARCHITECTURE.md)
 - [Validation & Performance Report](docs/VALIDATION_AND_PERFORMANCE.md)
 - [Brief → Feature → Evidence Checklist](docs/SUBMISSION_CHECKLIST.md)
