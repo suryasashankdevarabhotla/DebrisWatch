@@ -164,3 +164,8 @@ if os.environ.get("DEBRISWATCH_ENABLE_MASTER", "1") != "0":
     from .master_router import master_router
 
     app.include_router(master_router)
+
+if os.environ.get("DEBRISWATCH_ENABLE_AI", "1") != "0":
+    from .ai.router import ai_router
+
+    app.include_router(ai_router)

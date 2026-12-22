@@ -119,6 +119,9 @@ export function MissionCard({
   showAlerts,
   hasPath,
   preferLeft,
+  onAskAI,
+  onRunSimulation,
+  onTrackSatellite,
 }: {
   sat: Satellite;
   group: Group;
@@ -131,6 +134,9 @@ export function MissionCard({
   showAlerts: () => void;
   hasPath: boolean;
   preferLeft: boolean;
+  onAskAI?: () => void;
+  onRunSimulation?: () => void;
+  onTrackSatellite?: () => void;
 }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -255,9 +261,25 @@ export function MissionCard({
               <dt>Mean motion</dt>
               <dd>{Number(sat.MEAN_MOTION).toFixed(3)} rev/day</dd>
             </div>
+            <div>
+              <dt>Apogee / Perigee</dt>
+              <dd>
+                {(() => {
+                  const mm = Math.max(0.05, Number(sat.MEAN_MOTION));
+                  const ecc = Math.max(0, Math.min(0.99, Number(sat.ECCENTRICITY)));
+                  const nRad = (mm * 2 * Math.PI) / 86400;
+                  const aKm = Math.cbrt(398600.4418 / (nRad * nRad));
+                  return `${(aKm * (1 + ecc) - 6378.137).toFixed(0)} / ${(aKm * (1 - ecc) - 6378.137).toFixed(0)} km`;
+                })()}
+              </dd>
+            </div>
+            <div>
+              <dt>Health status</dt>
+              <dd>Unknown (no feed)</dd>
+            </div>
           </dl>
           <details>
-            <summary>All orbital elements</summary>
+            <summary>More parameters</summary>
             {geo && (
               <p>
                 {Geo.toDegrees(geo.latitude).toFixed(3)}° latitude ·{" "}
@@ -286,9 +308,26 @@ export function MissionCard({
               Orbit · CelesTrak GP {code ? " · Mission class · GCAT" : ""}
             </small>
           </details>
-          <button className="action" onClick={showAlerts}>
-            Check alerts
-          </button>
+          <div className="dw-mission-actions">
+            {onAskAI && (
+              <button type="button" className="ask-ai" onClick={onAskAI}>
+                Ask AI
+              </button>
+            )}
+            <button type="button" onClick={showAlerts}>
+              View alerts
+            </button>
+            {onRunSimulation && (
+              <button type="button" onClick={onRunSimulation}>
+                Run simulation
+              </button>
+            )}
+            {onTrackSatellite && (
+              <button type="button" onClick={onTrackSatellite}>
+                Track satellite
+              </button>
+            )}
+          </div>
         </>
       ) : (
         <small>Click for more parameters</small>

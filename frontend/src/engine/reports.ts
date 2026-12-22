@@ -15,7 +15,10 @@ export type ReportKind =
   | "reentry_simulation"
   | "fragment_survival"
   | "geographic_exposure"
-  | "recovery_search";
+  | "recovery_search"
+  | "imagery_analysis"
+  | "conversation_summary"
+  | "emergency_investigation";
 
 export interface ReportMetadata {
   generatedUtc: string;

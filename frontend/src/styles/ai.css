@@ -1,0 +1,776 @@
+/* DebrisWatch AI — Deep Space Navy Glassmorphism Styling */
+
+:root {
+  --ai-bg: #030712;
+  --ai-glass: rgba(10, 20, 38, 0.80);
+  --ai-glass-strong: rgba(7, 15, 30, 0.90);
+  --ai-cyan: #00e5ff;
+  --ai-blue: #398bff;
+  --ai-violet: #a78bfa;
+  --ai-green: #22c55e;
+  --ai-amber: #fbbf24;
+  --ai-red: #ff4757;
+  --ai-text: #f8fafc;
+  --ai-muted: #aab8cc;
+  --ai-border: rgba(0, 229, 255, 0.24);
+}
+
+/* ── Floating AI Assistant Orb (Lower-Right) ─────────────────────────────── */
+.dw-ai-orb {
+  position: fixed;
+  right: max(20px, env(safe-area-inset-right));
+  bottom: max(46px, env(safe-area-inset-bottom));
+  z-index: 60;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(0, 229, 255, 0.65);
+  background: radial-gradient(circle at 32% 28%, rgba(0, 229, 255, 0.36), rgba(57, 139, 255, 0.25) 52%, rgba(7, 15, 30, 0.88) 100%);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.6),
+    0 0 20px rgba(0, 229, 255, 0.32),
+    inset 0 0 12px rgba(167, 139, 250, 0.25);
+  color: var(--ai-text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 260ms ease, box-shadow 260ms ease, border-color 260ms ease;
+  animation: dwOrbBreathe 3.4s ease-in-out infinite;
+}
+
+.dw-ai-orb:hover,
+.dw-ai-orb:focus-visible {
+  transform: scale(1.08) translateY(-2px);
+  border-color: var(--ai-cyan);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.68),
+    0 0 30px rgba(0, 229, 255, 0.55),
+    inset 0 0 16px rgba(57, 139, 255, 0.38);
+  outline: none;
+}
+
+.dw-ai-orb-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 229, 255, 0.35);
+  animation: dwOrbPulse 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.dw-ai-orb-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ai-green);
+  border: 2px solid #040914;
+  box-shadow: 0 0 8px var(--ai-green);
+}
+
+@keyframes dwOrbBreathe {
+  0%, 100% { box-shadow: 0 10px 30px rgba(0,0,0,0.6), 0 0 18px rgba(0,229,255,0.28), inset 0 0 12px rgba(167,139,250,0.22); }
+  50% { box-shadow: 0 12px 34px rgba(0,0,0,0.65), 0 0 28px rgba(0,229,255,0.48), inset 0 0 16px rgba(57,139,255,0.34); }
+}
+
+@keyframes dwOrbPulse {
+  0%, 100% { transform: scale(1); opacity: 0.55; }
+  50% { transform: scale(1.13); opacity: 0.15; }
+}
+
+/* ── Glassmorphism Chat Window (Window C) ────────────────────────────────── */
+.dw-ai-window {
+  position: fixed;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  width: 424px;
+  height: min(70dvh, 690px);
+  min-width: 310px;
+  min-height: 360px;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - 20px);
+  border-radius: 22px;
+  border: 1px solid var(--ai-border);
+  background: linear-gradient(155deg, rgba(14, 28, 52, 0.84), rgba(5, 11, 24, 0.88));
+  backdrop-filter: blur(26px);
+  -webkit-backdrop-filter: blur(26px);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(255, 255, 255, 0.05) inset,
+    0 0 26px rgba(0, 229, 255, 0.12);
+  color: var(--ai-text);
+  overflow: hidden;
+  transition: border-radius 240ms ease, box-shadow 240ms ease;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+.dw-ai-window.maximized {
+  left: 16px !important;
+  top: 16px !important;
+  width: calc(100vw - 32px) !important;
+  height: calc(100dvh - 32px) !important;
+  max-width: none;
+  max-height: none;
+}
+
+.dw-ai-window.minimized {
+  height: 56px !important;
+  min-height: 56px !important;
+  width: 300px !important;
+}
+
+.dw-ai-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(148, 197, 255, 0.16);
+  background: linear-gradient(90deg, rgba(0, 229, 255, 0.11), rgba(167, 139, 250, 0.08));
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.dw-ai-header:active {
+  cursor: grabbing;
+}
+
+.dw-ai-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.dw-ai-title-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ai-cyan);
+  box-shadow: 0 0 10px var(--ai-cyan);
+  flex-shrink: 0;
+}
+
+.dw-ai-title-dot.local {
+  background: var(--ai-amber);
+  box-shadow: 0 0 10px var(--ai-amber);
+}
+
+.dw-ai-title-dot.offline {
+  background: var(--ai-violet);
+  box-shadow: 0 0 10px var(--ai-violet);
+}
+
+.dw-ai-title-wrap h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  color: #f8fafc;
+}
+
+.dw-ai-title-wrap small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--ai-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dw-ai-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.dw-ai-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 197, 255, 0.18);
+  background: rgba(15, 32, 56, 0.65);
+  color: #d7eaff;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  transition: background 180ms ease, border-color 180ms ease;
+}
+
+.dw-ai-icon-btn:hover {
+  background: rgba(0, 229, 255, 0.22);
+  border-color: rgba(0, 229, 255, 0.55);
+}
+
+/* ── Sub-bar: Status, Language & Context Chip ────────────────────────────── */
+.dw-ai-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 12px;
+  border-bottom: 1px solid rgba(148, 197, 255, 0.12);
+  font-size: 11px;
+  background: rgba(4, 10, 22, 0.45);
+  flex-shrink: 0;
+}
+
+.dw-ai-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid rgba(0, 229, 255, 0.35);
+  background: rgba(0, 229, 255, 0.12);
+  color: #b7f6ff;
+  font-weight: 600;
+}
+
+.dw-ai-status-pill.local {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.13);
+  color: #fde68a;
+}
+
+.dw-ai-status-pill.offline {
+  border-color: rgba(167, 139, 250, 0.45);
+  background: rgba(167, 139, 250, 0.14);
+  color: #ddd6fe;
+}
+
+.dw-ai-lang-select {
+  background: rgba(11, 24, 44, 0.9);
+  color: #f0f8ff;
+  border: 1px solid rgba(148, 197, 255, 0.25);
+  border-radius: 7px;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+.dw-ai-context-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 6px 12px 0;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(57, 139, 255, 0.42);
+  background: rgba(57, 139, 255, 0.14);
+  font-size: 11.5px;
+  color: #dbeeff;
+  flex-shrink: 0;
+}
+
+.dw-ai-context-chip button {
+  background: transparent;
+  border: none;
+  color: #bae6fd;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 0 3px;
+}
+
+/* ── Message Feed & Welcome Suggestions ──────────────────────────────────── */
+.dw-ai-messages {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scrollbar-width: thin;
+}
+
+.dw-ai-welcome {
+  padding: 12px;
+  border-radius: 16px;
+  background: linear-gradient(145deg, rgba(13, 30, 56, 0.72), rgba(10, 20, 38, 0.56));
+  border: 1px solid rgba(0, 229, 255, 0.2);
+}
+
+.dw-ai-welcome p {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.48;
+  color: #eef6ff;
+}
+
+.dw-ai-suggestions-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.dw-ai-sug-card {
+  text-align: left;
+  padding: 8px 9px;
+  border-radius: 11px;
+  border: 1px solid rgba(148, 197, 255, 0.2);
+  background: rgba(16, 35, 64, 0.62);
+  color: #e6f3ff;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 180ms ease, border-color 180ms ease, background 180ms ease;
+}
+
+.dw-ai-sug-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--ai-cyan);
+  background: rgba(0, 229, 255, 0.14);
+}
+
+.dw-ai-msg {
+  max-width: 96%;
+  padding: 10px 12px;
+  border-radius: 16px;
+  font-size: 12.8px;
+  line-height: 1.48;
+  word-wrap: break-word;
+}
+
+.dw-ai-msg.user {
+  align-self: flex-end;
+  background: linear-gradient(135deg, rgba(0, 150, 199, 0.36), rgba(57, 139, 255, 0.34));
+  border: 1px solid rgba(0, 229, 255, 0.4);
+  color: #f8fafc;
+}
+
+.dw-ai-msg.assistant {
+  align-self: flex-start;
+  width: 100%;
+  background: rgba(13, 25, 48, 0.78);
+  border: 1px solid rgba(148, 197, 255, 0.2);
+  color: #eef6ff;
+}
+
+.dw-ai-msg-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 7px;
+  font-size: 10px;
+  color: var(--ai-muted);
+}
+
+.dw-ai-prov-tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-weight: 700;
+  text-transform: uppercase;
+  font-size: 9.5px;
+  letter-spacing: 0.3px;
+  background: rgba(57, 139, 255, 0.2);
+  color: #bae6fd;
+  border: 1px solid rgba(57, 139, 255, 0.36);
+}
+
+.dw-ai-prov-tag.simulated {
+  background: rgba(167, 139, 250, 0.22);
+  color: #e9d5ff;
+  border-color: rgba(167, 139, 250, 0.45);
+}
+
+.dw-ai-prov-tag.unavailable {
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.4);
+}
+
+.dw-ai-prov-tag.historical {
+  background: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.42);
+}
+
+.dw-ai-prov-tag.observed,
+.dw-ai-prov-tag.calculated {
+  background: rgba(34, 197, 94, 0.18);
+  color: #bbf7d0;
+  border-color: rgba(34, 197, 94, 0.4);
+}
+
+/* ── Rich Cards, Tables, Charts & Imagery Slider Inside Chat ─────────────── */
+.dw-ai-rich-card {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 197, 255, 0.22);
+  background: rgba(5, 13, 28, 0.72);
+  font-size: 11.5px;
+}
+
+.dw-ai-rich-card h4 {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  color: #7dd3fc;
+}
+
+.dw-ai-table-wrap {
+  overflow-x: auto;
+}
+
+.dw-ai-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.5px;
+}
+
+.dw-ai-table th,
+.dw-ai-table td {
+  text-align: left;
+  padding: 4px 5px;
+  border-bottom: 1px solid rgba(148, 197, 255, 0.12);
+}
+
+.dw-ai-table th {
+  color: #93c5fd;
+  font-weight: 700;
+}
+
+.dw-ai-bar-row {
+  display: grid;
+  grid-template-columns: 76px 1fr 48px;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+  font-size: 10.5px;
+}
+
+.dw-ai-bar-track {
+  height: 8px;
+  border-radius: 99px;
+  background: rgba(30, 58, 95, 0.55);
+  overflow: hidden;
+}
+
+.dw-ai-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+}
+
+.dw-ai-compare-wrap {
+  position: relative;
+  width: 100%;
+  height: 128px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 197, 255, 0.28);
+  margin: 6px 0;
+}
+
+.dw-ai-compare-wrap img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dw-ai-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.dw-ai-action-chip {
+  padding: 4px 9px;
+  border-radius: 99px;
+  border: 1px solid rgba(0, 229, 255, 0.38);
+  background: rgba(0, 229, 255, 0.12);
+  color: #ccf7ff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dw-ai-action-chip:hover {
+  background: rgba(0, 229, 255, 0.26);
+}
+
+.dw-ai-msg-tools {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.dw-ai-msg-tools button {
+  background: transparent;
+  border: none;
+  color: var(--ai-muted);
+  font-size: 10.5px;
+  cursor: pointer;
+  padding: 1px 4px;
+}
+
+.dw-ai-msg-tools button:hover {
+  color: var(--ai-cyan);
+}
+
+.dw-ai-tech {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #c5dcf3;
+}
+
+.dw-ai-tech summary {
+  cursor: pointer;
+  color: #7dd3fc;
+}
+
+/* ── Composer Footer ─────────────────────────────────────────────────────── */
+.dw-ai-composer {
+  padding: 9px 11px 11px;
+  border-top: 1px solid rgba(148, 197, 255, 0.14);
+  background: rgba(4, 10, 22, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dw-ai-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.dw-ai-input-row textarea {
+  flex: 1 1 auto;
+  resize: none;
+  max-height: 92px;
+  min-height: 38px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 197, 255, 0.25);
+  background: rgba(9, 19, 36, 0.9);
+  color: #f8fafc;
+  font: inherit;
+  font-size: 12.8px;
+}
+
+.dw-ai-input-row textarea:focus {
+  outline: none;
+  border-color: var(--ai-cyan);
+}
+
+.dw-ai-send-btn {
+  padding: 8px 13px;
+  min-height: 38px;
+  border-radius: 12px;
+  border: 1px solid rgba(0, 229, 255, 0.5);
+  background: linear-gradient(135deg, rgba(0, 229, 255, 0.3), rgba(57, 139, 255, 0.42));
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dw-ai-composer-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ai-muted);
+}
+
+.dw-ai-composer-tools button {
+  border-radius: 8px;
+  border: 1px solid rgba(148, 197, 255, 0.2);
+  background: rgba(13, 28, 52, 0.72);
+  color: #dbeeff;
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dw-ai-composer-tools button.listening {
+  border-color: var(--ai-red);
+  background: rgba(255, 71, 87, 0.25);
+  color: #ffd5da;
+  animation: dwOrbPulse 1.2s ease-in-out infinite;
+}
+
+.dw-ai-resize-handle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 50%, rgba(0, 229, 255, 0.4) 50%);
+  border-bottom-right-radius: 20px;
+}
+
+/* ── Window B: Alerts & Simulation Floating Glass Window ─────────────────── */
+.dw-alerts-win {
+  position: fixed;
+  z-index: 82;
+  left: max(336px, calc(2.1vw + 318px));
+  top: 90px;
+  width: min(352px, calc(100vw - 24px));
+  max-height: calc(100dvh - 140px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  border: 1px solid rgba(251, 191, 36, 0.36);
+  background: linear-gradient(160deg, rgba(16, 26, 48, 0.88), rgba(7, 13, 26, 0.90));
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.65);
+  color: #f8fafc;
+  overflow: hidden;
+}
+
+.dw-alerts-win.solo {
+  left: max(18px, 2.1vw);
+}
+
+.dw-alerts-win header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(148, 197, 255, 0.16);
+}
+
+.dw-alerts-win header h3 {
+  margin: 2px 0 0;
+  font-size: 14px;
+}
+
+.dw-alerts-win-body {
+  overflow-y: auto;
+  padding: 11px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.dw-alerts-win footer {
+  padding: 9px 12px;
+  border-top: 1px solid rgba(148, 197, 255, 0.14);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.dw-alerts-win footer button {
+  padding: 6px 9px;
+  font-size: 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 197, 255, 0.25);
+  background: rgba(16, 36, 66, 0.85);
+  color: #e2f2ff;
+  cursor: pointer;
+}
+
+.dw-alerts-win footer button.primary {
+  border-color: rgba(0, 229, 255, 0.55);
+  background: rgba(0, 229, 255, 0.2);
+  color: #fff;
+  font-weight: 700;
+}
+
+.dw-sev8 {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+.dw-sev8-green { background: rgba(34, 197, 94, 0.2); color: #bbf7d0; border: 1px solid rgba(34, 197, 94, 0.5); }
+.dw-sev8-blue { background: rgba(57, 139, 255, 0.2); color: #bfdbfe; border: 1px solid rgba(57, 139, 255, 0.5); }
+.dw-sev8-yellow { background: rgba(251, 191, 36, 0.2); color: #fef08a; border: 1px solid rgba(251, 191, 36, 0.5); }
+.dw-sev8-orange { background: rgba(249, 115, 22, 0.22); color: #fed7aa; border: 1px solid rgba(249, 115, 22, 0.55); }
+.dw-sev8-red { background: rgba(255, 71, 87, 0.24); color: #fecaca; border: 1px solid rgba(255, 71, 87, 0.6); }
+.dw-sev8-purple { background: rgba(167, 139, 250, 0.24); color: #e9d5ff; border: 1px solid rgba(167, 139, 250, 0.55); }
+.dw-sev8-grey { background: rgba(148, 163, 184, 0.2); color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.45); }
+
+.dw-mission-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 9px;
+}
+
+.dw-mission-actions button {
+  flex: 1 1 46%;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 197, 255, 0.28);
+  background: rgba(16, 36, 62, 0.78);
+  color: #dff2ff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dw-mission-actions button.ask-ai {
+  border-color: rgba(0, 229, 255, 0.55);
+  background: linear-gradient(135deg, rgba(0, 229, 255, 0.22), rgba(57, 139, 255, 0.24));
+  color: #f8fafc;
+}
+
+/* ── Responsive Mobile Sheet Layout ──────────────────────────────────────── */
+@media (max-width: 860px) {
+  .dw-ai-orb {
+    right: 14px;
+    bottom: 54px;
+    width: 54px;
+    height: 54px;
+  }
+  .dw-ai-window {
+    left: 8px !important;
+    right: 8px !important;
+    top: auto !important;
+    bottom: 8px !important;
+    width: auto !important;
+    height: 76dvh !important;
+    border-radius: 20px;
+  }
+  .dw-ai-window.minimized {
+    width: 240px !important;
+    left: auto !important;
+    height: 52px !important;
+  }
+  .dw-alerts-win,
+  .dw-alerts-win.solo {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: 12px;
+    width: auto;
+    max-height: 56dvh;
+  }
+  .dw-ai-resize-handle {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dw-ai-orb,
+  .dw-ai-orb-ring,
+  .dw-ai-composer-tools button.listening {
+    animation: none;
+  }
+}

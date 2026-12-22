@@ -29,6 +29,14 @@ import {
   ReportsHubPanel,
   UncertaintyPanel,
 } from "./MasterMenus";
+import { DebrisWatchAI } from "./DebrisWatchAI";
+import { SatelliteAlertsWindow } from "./SatelliteAlertsWindow";
+import { fetchEmergencyInvestigation } from "../engine/aiClient";
+import type {
+  AIClientCommand,
+  AIEmergencyInvestigation,
+  AISelectedSatelliteContext,
+} from "../types/ai";
 import type {
   GroundMode,
   ObservationUpdateReport,
@@ -278,6 +286,34 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
   const [launchCorridor, setLaunchCorridor] = useState<LaunchCorridorVisual | null>(null);
   const [historyScrub, setHistoryScrub] = useState<number>(0.55);
 
+  // DebrisWatch AI & interconnected floating windows (Window A + B + C)
+  const [aiOpen, setAiOpen] = useState<boolean>(false);
+  const [aiContextDismissed, setAiContextDismissed] = useState<boolean>(false);
+  const [aiPromptQueue, setAiPromptQueue] = useState<{ id: number; text: string } | null>(null);
+  const [alertsWinInv, setAlertsWinInv] = useState<AIEmergencyInvestigation | null>(null);
+  const prevPoseRef = useRef<{ destination: C.Cartesian3; direction: C.Cartesian3; up: C.Cartesian3 } | null>(null);
+  const aiSeqRef = useRef(0);
+
+  useEffect(() => {
+    setAiContextDismissed(false);
+  }, [pinned]);
+
+  function saveCameraPose() {
+    const v = viewer.current;
+    if (!v || v.isDestroyed()) return;
+    prevPoseRef.current = {
+      destination: v.camera.position.clone(),
+      direction: v.camera.direction.clone(),
+      up: v.camera.up.clone(),
+    };
+  }
+
+  function queueAIPrompt(text: string) {
+    aiSeqRef.current += 1;
+    setAiOpen(true);
+    setAiPromptQueue({ id: aiSeqRef.current, text });
+  }
+
   const activeContour = useMemo(() => {
     const cs = reentryResult?.footprint.contours ?? [];
     return cs.find((c) => c.level_label === reentryContourLevel) ?? cs[cs.length - 1] ?? null;
@@ -459,6 +495,84 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
     if (demoId === "demo-8") {
       setPage(null);
       simulate("fault");
+      void fetchEmergencyInvestigation("battery_thermal").then((inv) => {
+        if (inv) setAlertsWinInv(inv);
+      });
+      return;
+    }
+    if (demoId === "demo-9") {
+      setPage(null);
+      void fetchEmergencyInvestigation("collision_critical").then((inv) => {
+        if (inv) setAlertsWinInv(inv);
+      });
+      queueAIPrompt("Which satellite is currently at the highest predicted collision risk?");
+    }
+  }
+
+  function executeAICommand(cmd: AIClientCommand) {
+    const p = cmd.params ?? {};
+    if (cmd.command === "focus_satellite") {
+      const nid = Number(p.norad_id);
+      if (Number.isFinite(nid)) focusNoradId(nid);
+    } else if (cmd.command === "fly_to_location") {
+      saveCameraPose();
+      flyToDeg(Number(p.lat ?? 20.59), Number(p.lon ?? 78.96), Number(p.alt_m ?? 2_200_000));
+    } else if (cmd.command === "previous_view") {
+      const v = viewer.current;
+      const prev = prevPoseRef.current;
+      if (v && !v.isDestroyed() && prev) {
+        v.camera.flyTo({
+          destination: prev.destination,
+          orientation: { direction: prev.direction, up: prev.up },
+          duration: 0.7,
+        });
+      }
+    } else if (cmd.command === "filter_categories") {
+      const reqGroups = (p.groups as string[]) ?? [];
+      if (reqGroups.includes("all")) {
+        changeGroups(new Set(groups));
+      } else {
+        const valid = reqGroups.filter((g): g is Group => (groups as string[]).includes(g));
+        if (valid.length) changeGroups(new Set(valid));
+      }
+    } else if (cmd.command === "show_whole_earth") {
+      reset();
+    } else if (cmd.command === "set_trajectory_visible") {
+      setPaths(Boolean(p.visible ?? true));
+    } else if (cmd.command === "toggle_point_nemo") {
+      setShowPointNemo(Boolean(p.visible ?? true));
+    } else if (cmd.command === "toggle_oil_rigs") {
+      setShowArchive2023Rigs(Boolean(p.visible ?? true));
+    } else if (cmd.command === "open_encounter_lab") {
+      openLab(String(p.scenario_id ?? "replay-2-critical-conjunction"));
+    } else if (cmd.command === "open_reentry_kakinada") {
+      void runHackathonDemo("demo-7");
+    } else if (cmd.command === "open_alerts_window") {
+      if (p.investigation) {
+        setAlertsWinInv(p.investigation as AIEmergencyInvestigation);
+      } else {
+        void fetchEmergencyInvestigation("battery_thermal").then((inv) => {
+          if (inv) setAlertsWinInv(inv);
+        });
+      }
+    } else if (cmd.command === "open_launch_monitor") {
+      void runHackathonDemo("demo-4");
+    } else if (cmd.command === "open_global_screening") {
+      setPage("Global screening");
+    } else if (cmd.command === "open_historical_iridium") {
+      void runHackathonDemo("demo-5");
+    } else if (cmd.command === "open_historical_ers2") {
+      void runHackathonDemo("demo-6");
+    } else if (cmd.command === "show_uncertainty_ellipsoid") {
+      const unc = uncertaintySummary ?? masterBundle?.sample_uncertainty_6x6;
+      if (unc?.position_sigma_rtn_m && activeSatCoords) {
+        setUncertaintyVis({
+          satName: activeSatCoords.name,
+          xyzMeters: activeSatCoords.xyz,
+          sigmaPosMeters: unc.position_sigma_rtn_m as [number, number, number],
+          label: unc.uncertainty_label,
+        });
+      }
     }
   }
   useEffect(() => {
@@ -907,6 +1021,15 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
             pin(null);
             setHover(null);
           }}
+          onAskAI={() => {
+            setAiContextDismissed(false);
+            setAiOpen(true);
+          }}
+          onRunSimulation={() => openLab("replay-2-critical-conjunction")}
+          onTrackSatellite={() => {
+            setPaths(true);
+            focus(active);
+          }}
           showAlerts={() => alerts(Number(sat.NORAD_CAT_ID))}
         />
       )}
@@ -1033,6 +1156,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
               resetEarth={reset}
               closeMenu={() => setPage(null)}
               runHackathonDemo={runHackathonDemo}
+              openAI={() => setAiOpen(true)}
             />
           )}
           {page === "Options" && fullscreenError && (
@@ -1442,6 +1566,54 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
           )}
         </aside>
       )}
+      {alertsWinInv && (
+        <SatelliteAlertsWindow
+          investigation={alertsWinInv}
+          hasWindowA={pinned !== null && sat !== null}
+          onInvestigateWithAI={(prompt) => queueAIPrompt(prompt)}
+          onRunSimulation={() => openLab("replay-2-critical-conjunction")}
+          onViewEncounter={() => openLab("replay-2-critical-conjunction")}
+          onViewTrajectory={() => setPaths(true)}
+          onAcknowledge={() => setAlertsWinInv(null)}
+          onClose={() => setAlertsWinInv(null)}
+        />
+      )}
+      <DebrisWatchAI
+        open={aiOpen}
+        setOpen={setAiOpen}
+        selectedSatellite={
+          !aiContextDismissed && pinned !== null && sat
+            ? ({
+                object_name: sat.OBJECT_NAME,
+                norad_id: Number(sat.NORAD_CAT_ID),
+                object_id: sat.OBJECT_ID,
+                category: palette[ids[pinned]][0],
+                mission_objective:
+                  roles[sat.OBJECT_ID] || pastRoles[sat.OBJECT_ID]
+                    ? `Catalogue role code: ${roles[sat.OBJECT_ID] ?? pastRoles[sat.OBJECT_ID]}`
+                    : "Mission objective unavailable in local catalogue",
+                altitude_km:
+                  frame && Number.isFinite(frame.xyz[pinned * 3])
+                    ? C.Cartographic.fromCartesian(position(frame.xyz, pinned * 3)).height / 1000
+                    : null,
+                velocity_km_s:
+                  frame && Number.isFinite(frame.speed[pinned]) ? frame.speed[pinned] : null,
+                inclination_deg: Number(sat.INCLINATION),
+                period_min: 1440 / Math.max(0.05, Number(sat.MEAN_MOTION)),
+                eccentricity: Number(sat.ECCENTRICITY),
+                epoch_utc: sat.EPOCH,
+                data_source: "CelesTrak GP Public Catalogue",
+                position_uncertainty_label: "Uncertainty unavailable (public GP/TLE)",
+                velocity_uncertainty_label: "Uncertainty unavailable (public GP/TLE)",
+                health_status: "Unknown (operator telemetry disconnected)",
+              } satisfies AISelectedSatelliteContext)
+            : null
+        }
+        onClearSelectedSatellite={() => setAiContextDismissed(true)}
+        externalPromptQueue={aiPromptQueue}
+        catalogRows={catalog?.rows ?? []}
+        onExecuteCommand={executeAICommand}
+      />
     </main>
   );
 }

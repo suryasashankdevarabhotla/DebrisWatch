@@ -43,6 +43,19 @@ FastAPI base URL (local dev/preview): `http://127.0.0.1:8000` (proxied seamlessl
 ## Re-entry & Ground Exposure Endpoints (`backend/app/reentry/router.py`, Switch: `DEBRISWATCH_ENABLE_REENTRY=1`)
 | Method & Path | Purpose | Offline Fallback |
 | :--- | :--- | :--- |
-| `GET /api/v1/reentry/practice-bundle` | Coastal Kakinada, Antimeridian Ocean, No-Survivors & Refusal cases | `/data/reentry-practice.v1.json` |
+| `GET /api/v1/reentry/presets` | Coastal Kakinada, Antimeridian Ocean, No-Survivors & Refusal cases | `/data/reentry-practice.v1.json` |
 | `POST /api/v1/reentry/analyze` | Survival ablation + seeded MC footprint + LAEA exposure union (`ReentrySimulationRequest`) | Online API or custom preset fallback |
 | `POST /api/v1/reentry/observations/evaluate` | Validates local JSON/GeoJSON sightings, audits conflicts/exclusions & updates review area | Local precomputed practice updates |
+
+---
+
+## DebrisWatch AI Endpoints (`backend/app/ai/router.py`, Switch: `DEBRISWATCH_ENABLE_AI=1`)
+| Method & Path | Purpose | Offline Fallback |
+| :--- | :--- | :--- |
+| `GET /api/v1/ai/status` | Safe non-secret provider connectivity status (`local_assistant` / `ai_connected`) | `Offline Mode · Local Rules` |
+| `POST /api/v1/ai/chat` | Structured tool-calling chat with provenance tags, rich blocks & globe commands | Browser local rule engine |
+| `POST /api/v1/ai/chat/stream` | Server-Sent Events streaming (`event: chunk`, `event: complete`) | Browser local rule engine |
+| `POST /api/v1/ai/execute-tool` | Allowlisted backend tool invocation (rejects arbitrary commands) | — |
+| `POST /api/v1/ai/imagery/search` | Public Element84 Earth Search STAC (Sentinel-2 L2A) metadata + local reference layers | Local Natural Earth II metadata |
+| `POST /api/v1/ai/imagery/analyse` | Safe PNG/JPEG/WebP/GIF validation, pixel-ratio inspection & optional vision LLM | Local header validation |
+| `POST /api/v1/ai/investigate-emergency` | Full 15-point emergency evidence & recovery comparison (`collision_critical` / `battery_thermal`) | Local offline fixture |

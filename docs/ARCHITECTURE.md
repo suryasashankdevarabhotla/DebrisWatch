@@ -22,13 +22,15 @@ flowchart TB
         INTEL["intelligence.py\nSeeded Isolation Forest + EWMA + 5-Tier XAI"]
         FLT["flight_history.py\nAscent Timing Screen + Iridium/ERS-2 + OceanMarks"]
         REENT["reentry/ (atmosphere, footprint, geography, observations)\nRK4 Ablation + ±180° Split Contours + LAEA Union"]
-        API["main.py + world.py + master_router.py + reentry/router.py\nFastAPI /api/v1 (Reversible Feature Switches)"]
+        AI["ai/ (config, schemas, tools, imagery, agent, router)\nTool Planner + STAC Imagery + SSE + Optional LLM"]
+        API["main.py + world.py + master_router.py + reentry/router.py + ai/router.py\nFastAPI /api/v1 (Reversible Feature Switches)"]
     end
 
     subgraph Frontend["React 19 + TypeScript + CesiumJS PWA (frontend/src/)"]
-        SW["public/sw.js\nSHA-256 Precached Offline Runtime (426 assets)"]
+        SW["public/sw.js\nSHA-256 Precached Offline Runtime"]
         WRK["Web Workers\nworld.worker.ts · orbitWorker.ts\nglobalScreening.worker.ts · reentryParse.worker.ts"]
         WGS["WorldGlobe.tsx + EarthMap.tsx + MasterOverlays.ts + ReentryOverlay.ts\nSingle Cesium Viewer (15k+ Points, 3σ Ellipsoid, Heatmap, OceanMarks)"]
+        WIN["Three Interconnected Floating Windows\nA: MissionCard · B: SatelliteAlertsWindow · C: DebrisWatchAI Orb/Chat"]
         MENUS["MasterMenus.tsx (24-Item Grouped Options Menu) + ReentryPanel.tsx + IncidentPanel.tsx"]
         LAB["App.tsx + GlobeView.tsx + Fallback2DView.tsx\nMulti-Color Avoidance (Y/G/R/C) + DistanceChart + 2D Fallback"]
         REP["engine/reports.ts\nPDF 1.4 / CSV / JSON / GeoJSON Audit Exporter"]
@@ -43,16 +45,21 @@ flowchart TB
     INTEL --> API
     FLT --> API
     REENT --> API
+    ENC & GLOB & UNC & INTEL & REENT --> AI
+    AI --> API
     API -->|Offline Generators| OBDL & MBDL & RBDL
     OBDL & MBDL & RBDL -->|Service Worker CacheFirst| SW
     API <--> WRK
     SW --> WGS
     WRK --> WGS
+    WGS --> WIN
+    WIN <-->|Context & Globe Commands| WGS
     WGS --> MENUS
     MENUS --> REP
     OBDL --> LAB
 ```
 
 ## Reversible Integration Switches
+- **DebrisWatch AI Agent, Imagery & Voice**: Disable backend routes with `DEBRISWATCH_ENABLE_AI=0`.
 - **Master Modules (Global Screening, 6×6 Uncertainty, XAI, Flight/History, Demos)**: Disable backend routes with `DEBRISWATCH_ENABLE_MASTER=0`.
 - **Re-entry & Ground Exposure**: Disable with `DEBRISWATCH_ENABLE_REENTRY=0` and `VITE_ENABLE_REENTRY=false`.

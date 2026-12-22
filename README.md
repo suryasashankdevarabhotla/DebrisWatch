@@ -133,6 +133,7 @@ node scripts\master_e2e_verify.mjs
 ## Documentation Index
 
 - [**Start Here (24-Item Grouped Options Menu & Windows Launch)**](START_HERE.md)
+- [**DebrisWatch AI Agent, Imagery & Voice Guide**](docs/AI_AGENT.md)
 - [Mathematical & Physical Models Reference](docs/MATHEMATICAL_MODELS.md)
 - [FastAPI & Offline API Contract](docs/API.md)
 - [Collision Screening & Global Voxel Guide](docs/SCREENING.md)

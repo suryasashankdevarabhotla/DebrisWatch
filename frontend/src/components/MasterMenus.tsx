@@ -56,6 +56,7 @@ export function GroupedOptionsMenu({
   resetEarth,
   closeMenu,
   runHackathonDemo,
+  openAI,
 }: {
   masterBundle: MasterDemoBundle | null;
   catalogCount: number;
@@ -69,12 +70,22 @@ export function GroupedOptionsMenu({
   resetEarth: () => void;
   closeMenu: () => void;
   runHackathonDemo: (demoId: string) => void;
+  openAI?: () => void;
 }) {
   return (
     <div className="dw-grouped-options">
-      <div className="dw-demo-quickbar">
+      <div className="dw-demo-quickbar" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        {openAI && (
+          <button
+            className="action"
+            style={{ background: "linear-gradient(135deg, rgba(0,229,255,0.28), rgba(167,139,250,0.28))", borderColor: "rgba(0,229,255,0.55)" }}
+            onClick={() => { openAI(); closeMenu(); }}
+          >
+            AI Assistant · DebrisWatch AI <span>✦</span>
+          </button>
+        )}
         <button className="action" onClick={() => navigate("Hackathon demos")}>
-          Hackathon Demos (DEMO 1–8) <span>↗</span>
+          Hackathon Demos (DEMO 1–9) <span>↗</span>
         </button>
       </div>
 
@@ -613,9 +624,21 @@ export function HackathonDemosPanel({
   return (
     <div className="dw-subpanel">
       <p className="dw-note">
-        All 8 Judge Demonstrations operate 100% from locally bundled offline snapshots with clear fictional/historical labels.
+        All 9 Judge Demonstrations operate from locally bundled offline snapshots with clear fictional/historical labels.
       </p>
       <div className="dw-scroll-list">
+        <button
+          key="demo-9"
+          className="dw-list-btn"
+          style={{ borderColor: "rgba(0,229,255,0.5)", background: "rgba(0,229,255,0.1)" }}
+          onClick={() => onRunDemo("demo-9")}
+        >
+          <span>
+            <strong>DEMO 9 — AI-Powered Orbital Emergency Investigation</strong>
+            <small>DebrisWatch AI identifies top risk, opens Windows A+B+C, simulates avoidance &amp; degraded tracking</small>
+          </span>
+          <i>Launch ▶</i>
+        </button>
         {demos.map((d) => (
           <button key={d.id} className="dw-list-btn" onClick={() => onRunDemo(d.id)}>
             <span>
