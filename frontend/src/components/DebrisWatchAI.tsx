@@ -674,7 +674,7 @@ export function DebrisWatchAI({
                   <textarea
                     rows={1}
                     value={input}
-                    placeholder="Ask DebrisWatch AI anything about satellites, risks, imagery…"
+                    placeholder="Ask about satellites, risks, imagery…"
                     aria-label="Message DebrisWatch AI"
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => {

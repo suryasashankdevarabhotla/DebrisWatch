@@ -146,6 +146,13 @@
   align-items: center;
   gap: 9px;
   min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.dw-ai-title-wrap > div {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .dw-ai-title-dot {
@@ -192,16 +199,16 @@
 }
 
 .dw-ai-icon-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  border: 1px solid rgba(148, 197, 255, 0.18);
-  background: rgba(15, 32, 56, 0.65);
-  color: #d7eaff;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 197, 255, 0.25) !important;
+  background: rgba(15, 32, 56, 0.72) !important;
+  color: #e4f2ff;
   cursor: pointer;
   display: grid;
   place-items: center;
-  font-size: 13px;
+  font-size: 12px;
   transition: background 180ms ease, border-color 180ms ease;
 }
 
