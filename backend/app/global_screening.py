@@ -457,7 +457,7 @@ def _run_screening_over_items(
     fr_arr = fr0 + offsets_s / 86400.0
 
     valid_sats = SatrecArray([it["sat"] for it in items])
-    e_mat, r_teme_mat, _v_teme_mat = valid_sats.sgp4(jd_arr, fr_arr)
+    e_mat, r_teme_mat, v_teme_mat = valid_sats.sgp4(jd_arr, fr_arr)
 
     # Exclude objects that threw any SGP4 propagation error across window
     good_mask = np.all(e_mat == 0, axis=1) & np.all(np.isfinite(r_teme_mat), axis=(1, 2))
@@ -473,6 +473,7 @@ def _run_screening_over_items(
 
     items = [items[i] for i in good_indices]
     r_mat = r_teme_mat[good_indices]
+    v_mat = v_teme_mat[good_indices]
     n_valid = len(items)
     total_excluded = len(excluded) + extra_excluded
     total_pairs = n_valid * (n_valid - 1) // 2
@@ -488,11 +489,14 @@ def _run_screening_over_items(
     half_step = 0.5 * actual_step
     curvature_margin_km = 0.5 * 0.025 * (half_step ** 2)
     cell_km = threshold_km + 16.5 * half_step + curvature_margin_km + 20.0
+    # Pairwise linear-chord + curvature guard inside [t_k - half_step, t_k + half_step]
+    chord_thresh_km = threshold_km + curvature_margin_km + 6.0
 
     # Broad-phase 3D spatial voxel hashing per time step — KEEP ALL HITTING STEPS PER PAIR
     candidate_pairs: dict[tuple[int, int], list[int]] = {}
     for k in range(n_steps):
         pts = r_mat[:, k, :]
+        vels = v_mat[:, k, :]
         cells = np.floor(pts / cell_km).astype(np.int64)
         buckets: dict[tuple[int, int, int], list[int]] = {}
         for i in range(n_valid):
@@ -514,7 +518,8 @@ def _run_screening_over_items(
                         for a_pos, i in enumerate(idxs):
                             start_b = a_pos + 1 if same_bucket else 0
                             rp_i, ra_i = rp_arr[i], ra_arr[i]
-                            pi = pts[i]
+                            pix, piy, piz = float(pts[i, 0]), float(pts[i, 1]), float(pts[i, 2])
+                            vix, viy, viz = float(vels[i, 0]), float(vels[i, 1]), float(vels[i, 2])
                             for j in other[start_b:]:
                                 if i == j:
                                     continue
@@ -522,8 +527,30 @@ def _run_screening_over_items(
                                 # Level 1 shell filter check (conservative ±65 km margin baked into rp/ra)
                                 if rp_i > ra_arr[j] + threshold_km or rp_arr[j] > ra_i + threshold_km:
                                     continue
-                                d_k = float(np.linalg.norm(pts[j] - pi))
-                                if d_k <= cell_km:
+                                rx = float(pts[j, 0]) - pix
+                                ry = float(pts[j, 1]) - piy
+                                rz = float(pts[j, 2]) - piz
+                                d2 = rx * rx + ry * ry + rz * rz
+                                if d2 > cell_km * cell_km:
+                                    continue
+                                # Level 2 conservative pairwise linear-chord + curvature bound
+                                vx = float(vels[j, 0]) - vix
+                                vy = float(vels[j, 1]) - viy
+                                vz = float(vels[j, 2]) - viz
+                                v2 = vx * vx + vy * vy + vz * vz
+                                if v2 > 1e-12:
+                                    t_star = -(rx * vx + ry * vy + rz * vz) / v2
+                                    if t_star < -half_step:
+                                        t_star = -half_step
+                                    elif t_star > half_step:
+                                        t_star = half_step
+                                    mx = rx + vx * t_star
+                                    my = ry + vy * t_star
+                                    mz = rz + vz * t_star
+                                    d_lin = math.sqrt(mx * mx + my * my + mz * mz)
+                                else:
+                                    d_lin = math.sqrt(d2)
+                                if d_lin <= chord_thresh_km:
                                     lst = candidate_pairs.get((ii, jj))
                                     if lst is None:
                                         candidate_pairs[(ii, jj)] = [k]

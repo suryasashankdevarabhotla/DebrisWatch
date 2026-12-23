@@ -361,6 +361,7 @@ export async function executeGlobalScreeningCore(opts: ScreeningCoreOptions): Pr
 
   const validItems: ParsedSatItem[] = [];
   const flatPos: Float64Array[] = [];
+  const flatVel: Float64Array[] = [];
   for (let idx = 0; idx < items.length; idx++) {
     if (isCancelled()) return null;
     if (idx > 0 && idx % 400 === 0) {
@@ -369,15 +370,20 @@ export async function executeGlobalScreeningCore(opts: ScreeningCoreOptions): Pr
     }
     const it = items[idx];
     const coords = new Float64Array(nSteps * 3);
+    const vels = new Float64Array(nSteps * 3);
     let ok = true;
     for (let k = 0; k < nSteps; k++) {
       const dt = new Date(refMs + k * actualStep * 1000);
       const st = propagate(it.sat, dt);
       if (
         !st?.position ||
+        !st?.velocity ||
         !Number.isFinite(st.position.x) ||
         !Number.isFinite(st.position.y) ||
-        !Number.isFinite(st.position.z)
+        !Number.isFinite(st.position.z) ||
+        !Number.isFinite(st.velocity.x) ||
+        !Number.isFinite(st.velocity.y) ||
+        !Number.isFinite(st.velocity.z)
       ) {
         ok = false;
         break;
@@ -385,10 +391,14 @@ export async function executeGlobalScreeningCore(opts: ScreeningCoreOptions): Pr
       coords[k * 3] = st.position.x;
       coords[k * 3 + 1] = st.position.y;
       coords[k * 3 + 2] = st.position.z;
+      vels[k * 3] = st.velocity.x;
+      vels[k * 3 + 1] = st.velocity.y;
+      vels[k * 3 + 2] = st.velocity.z;
     }
     if (ok) {
       validItems.push(it);
       flatPos.push(coords);
+      flatVel.push(vels);
     } else {
       excluded.push({ object_id: String(it.norad), name: it.name, reason: "SGP4 propagation error in window" });
     }
@@ -399,6 +409,9 @@ export async function executeGlobalScreeningCore(opts: ScreeningCoreOptions): Pr
   const halfStep = 0.5 * actualStep;
   const curvatureMarginKm = 0.5 * 0.025 * halfStep * halfStep;
   const cellKm = opts.thresholdKm + 16.5 * halfStep + curvatureMarginKm + 20.0;
+  const cellKmSq = cellKm * cellKm;
+  // Conservative pairwise linear-chord + curvature guard over [t_k - halfStep, t_k + halfStep]
+  const chordThreshKm = opts.thresholdKm + curvatureMarginKm + 6.0;
 
   // Keep ALL hitting coarse step indices per pair (never discard later encounters!)
   const candidateSteps = new Map<string, number[]>();
@@ -441,6 +454,9 @@ export async function executeGlobalScreeningCore(opts: ScreeningCoreOptions): Pr
               const xi = flatPos[i][k * 3];
               const yi = flatPos[i][k * 3 + 1];
               const zi = flatPos[i][k * 3 + 2];
+              const vxi = flatVel[i][k * 3];
+              const vyi = flatVel[i][k * 3 + 1];
+              const vzi = flatVel[i][k * 3 + 2];
               for (let bi = startB; bi < other.length; bi++) {
                 const j = other[bi];
                 if (i === j) continue;
@@ -452,12 +468,25 @@ export async function executeGlobalScreeningCore(opts: ScreeningCoreOptions): Pr
                 ) {
                   continue;
                 }
-                const d = Math.hypot(
-                  flatPos[j][k * 3] - xi,
-                  flatPos[j][k * 3 + 1] - yi,
-                  flatPos[j][k * 3 + 2] - zi
-                );
-                if (d <= cellKm) {
+                const rx = flatPos[j][k * 3] - xi;
+                const ry = flatPos[j][k * 3 + 1] - yi;
+                const rz = flatPos[j][k * 3 + 2] - zi;
+                const d2 = rx * rx + ry * ry + rz * rz;
+                if (d2 > cellKmSq) continue;
+                const vx = flatVel[j][k * 3] - vxi;
+                const vy = flatVel[j][k * 3 + 1] - vyi;
+                const vz = flatVel[j][k * 3 + 2] - vzi;
+                const v2 = vx * vx + vy * vy + vz * vz;
+                let dLin: number;
+                if (v2 > 1e-12) {
+                  let tStar = -(rx * vx + ry * vy + rz * vz) / v2;
+                  if (tStar < -halfStep) tStar = -halfStep;
+                  else if (tStar > halfStep) tStar = halfStep;
+                  dLin = Math.hypot(rx + vx * tStar, ry + vy * tStar, rz + vz * tStar);
+                } else {
+                  dLin = Math.sqrt(d2);
+                }
+                if (dLin <= chordThreshKm) {
                   const pKey = `${ii}:${jj}`;
                   let list = candidateSteps.get(pKey);
                   if (!list) {
