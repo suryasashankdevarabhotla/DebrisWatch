@@ -238,3 +238,18 @@ def test_ai_approaching_it_compare_two_sats_and_custom_alert() -> None:
     r_te_pn = client.post("/api/v1/ai/chat", json={"message": "పాయింట్ నీమో చూపించు", "language": "te"})
     assert r_te_pn.status_code == 200
     assert any(c["command"] == "fly_to_location" for c in r_te_pn.json()["commands"])
+
+    # 5. Multi-turn history follow-up without pinned selected_satellite
+    r_hist_fu = client.post(
+        "/api/v1/ai/chat",
+        json={
+            "message": "Are any objects approaching it?",
+            "history": [
+                {"role": "user", "content": "Show me ISS"},
+                {"role": "assistant", "content": "Found ISS (ZARYA) (NORAD 25544)."},
+            ],
+        },
+    )
+    assert r_hist_fu.status_code == 200
+    assert any(t["tool_name"] == "getActiveAlerts" for t in r_hist_fu.json()["tools_executed"])
+    assert "25544" in r_hist_fu.json()["reply"]

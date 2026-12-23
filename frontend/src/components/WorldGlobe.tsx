@@ -1610,6 +1610,18 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
             : null
         }
         onClearSelectedSatellite={() => setAiContextDismissed(true)}
+        activeAlert={alertsWinInv ? ({ ...alertsWinInv } as unknown as Record<string, unknown>) : null}
+        activeScanSummary={
+          screeningReport
+            ? {
+                valid_screened_objects: screeningReport.valid_screened_objects,
+                candidate_encounters_count: screeningReport.candidate_encounters_count,
+                threshold_km: screeningReport.threshold_km,
+                start_utc: screeningReport.start_utc ?? screeningReport.screened_at_utc,
+                snapshot_id: screeningReport.snapshot_id,
+              }
+            : null
+        }
         externalPromptQueue={aiPromptQueue}
         catalogRows={catalog?.rows ?? []}
         onExecuteCommand={executeAICommand}

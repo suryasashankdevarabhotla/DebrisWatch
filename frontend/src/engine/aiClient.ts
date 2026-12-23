@@ -211,6 +211,7 @@ export async function sendAIChatStream(opts: {
   language: SupportedLanguage;
   selectedSatellite: AISelectedSatelliteContext | null;
   activeAlert: Record<string, unknown> | null;
+  activeScanSummary?: Record<string, unknown> | null;
   history: AIConversationTurn[];
   attachment: AIUploadedAttachment | null;
   externalUploadConsent?: boolean;
@@ -227,6 +228,7 @@ export async function sendAIChatStream(opts: {
         language: opts.language,
         selected_satellite: opts.selectedSatellite,
         active_alert: opts.activeAlert,
+        active_scan_summary: opts.activeScanSummary ?? null,
         history: opts.history.slice(-10),
         attachment: opts.attachment,
         use_external_llm: true,

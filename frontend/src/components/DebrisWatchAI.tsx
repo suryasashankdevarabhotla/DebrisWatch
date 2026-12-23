@@ -169,6 +169,8 @@ export interface DebrisWatchAIProps {
   open: boolean;
   setOpen: (v: boolean) => void;
   selectedSatellite: AISelectedSatelliteContext | null;
+  activeAlert?: Record<string, unknown> | null;
+  activeScanSummary?: Record<string, unknown> | null;
   onClearSelectedSatellite: () => void;
   externalPromptQueue: { id: number; text: string } | null;
   catalogRows: Satellite[];
@@ -179,6 +181,8 @@ export function DebrisWatchAI({
   open,
   setOpen,
   selectedSatellite,
+  activeAlert = null,
+  activeScanSummary = null,
   onClearSelectedSatellite,
   externalPromptQueue,
   catalogRows,
@@ -358,7 +362,8 @@ export function DebrisWatchAI({
         message: userMsgText,
         language,
         selectedSatellite,
-        activeAlert: null,
+        activeAlert,
+        activeScanSummary,
         history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content, timestamp_utc: m.timestampUtc })),
         attachment: usedAttachment,
         externalUploadConsent: usedConsent,

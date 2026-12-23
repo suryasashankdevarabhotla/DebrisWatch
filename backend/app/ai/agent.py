@@ -310,6 +310,58 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
     msg = req.message.strip()
     low = _normalize_multilingual_intent(msg)
     sel = req.selected_satellite
+    # Use supplied conversation history for follow-up pronoun resolution when no satellite is pinned
+    if sel is None and req.history and any(k in low for k in (" it", "its ", "that satellite", "this satellite")):
+        for turn in reversed(req.history[-6:]):
+            cand = _extract_sat_alias(turn.content)
+            if cand and cand.isdigit():
+                t_prev = tool_search_satellite(cand, limit=1)
+                m = (t_prev.payload.get("matches") or [None])[0]
+                if m:
+                    from .schemas import AISelectedSatelliteContext
+                    sel = AISelectedSatelliteContext(
+                        object_name=m["name"],
+                        norad_id=m["norad_id"],
+                        object_id=m.get("object_id"),
+                        altitude_km=m.get("mean_altitude_km"),
+                        inclination_deg=m.get("inclination_deg"),
+                        period_min=m.get("period_min"),
+                        eccentricity=m.get("eccentricity"),
+                        epoch_utc=m.get("epoch_utc"),
+                    )
+                    break
+            elif "iss" in turn.content.lower() or "25544" in turn.content:
+                t_prev = tool_search_satellite("25544", limit=1)
+                m = (t_prev.payload.get("matches") or [None])[0]
+                if m:
+                    from .schemas import AISelectedSatelliteContext
+                    sel = AISelectedSatelliteContext(
+                        object_name=m["name"],
+                        norad_id=m["norad_id"],
+                        object_id=m.get("object_id"),
+                        altitude_km=m.get("mean_altitude_km"),
+                        inclination_deg=m.get("inclination_deg"),
+                        period_min=m.get("period_min"),
+                        eccentricity=m.get("eccentricity"),
+                        epoch_utc=m.get("epoch_utc"),
+                    )
+                    break
+            elif "hubble" in turn.content.lower() or "20580" in turn.content:
+                t_prev = tool_search_satellite("20580", limit=1)
+                m = (t_prev.payload.get("matches") or [None])[0]
+                if m:
+                    from .schemas import AISelectedSatelliteContext
+                    sel = AISelectedSatelliteContext(
+                        object_name=m["name"],
+                        norad_id=m["norad_id"],
+                        object_id=m.get("object_id"),
+                        altitude_km=m.get("mean_altitude_km"),
+                        inclination_deg=m.get("inclination_deg"),
+                        period_min=m.get("period_min"),
+                        eccentricity=m.get("eccentricity"),
+                        epoch_utc=m.get("epoch_utc"),
+                    )
+                    break
     ref_clock = req.simulation_clock_utc
     tools: list[AIToolExecutionRecord] = []
     blocks: list[AIRichBlock] = []

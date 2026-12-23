@@ -248,11 +248,11 @@ export function GlobalScreeningPanel({
 
       {report && (
         <div className="dw-card">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-            <span style={{ fontSize: 10, padding: "2px 6px", borderRadius: 4, background: report.scan_mode_label === "full_catalogue" ? "rgba(34,197,94,0.18)" : "rgba(251,191,36,0.18)", color: report.scan_mode_label === "full_catalogue" ? "#86efac" : "#fde68a" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+            <span style={{ fontSize: 10, padding: "2px 6px", borderRadius: 4, flexShrink: 0, background: report.scan_mode_label === "full_catalogue" ? "rgba(34,197,94,0.18)" : "rgba(251,191,36,0.18)", color: report.scan_mode_label === "full_catalogue" ? "#86efac" : "#fde68a" }}>
               {modeBadge}
             </span>
-            <small>{report.snapshot_id || "snapshot"} · start {(report.start_utc || report.screened_at_utc).slice(0, 19)}Z</small>
+            <small style={{ overflowWrap: "anywhere" }}>{report.snapshot_id || "snapshot"} · start {(report.start_utc || report.screened_at_utc).slice(0, 19)}Z</small>
           </div>
           <div className="dw-metrics">
             <span><strong>{report.valid_screened_objects.toLocaleString()}</strong> / {report.total_loaded_objects.toLocaleString()} Valid</span>
