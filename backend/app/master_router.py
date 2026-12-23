@@ -27,6 +27,10 @@ from .intelligence import (
     TelemetryAnomalyResponse,
     assess_telemetry_with_xai,
 )
+from .ml_loader import (
+    fetch_launch_library_2_upcoming,
+    load_esa_kelvins_conjunction_csv,
+)
 from .uncertainty import (
     CCSDSParseResponse,
     UncertaintyPropagateRequest,
@@ -93,3 +97,17 @@ def api_ocean_marks() -> dict[str, Any]:
 @master_router.get("/demos/bundle")
 def api_demos_bundle() -> dict[str, Any]:
     return get_master_demo_bundle()
+
+
+@master_router.get("/flight/live-schedule")
+def api_flight_live_schedule(limit: int = 10) -> dict[str, Any]:
+    return fetch_launch_library_2_upcoming(limit=limit)
+
+
+class ESACsvValidateRequest(BaseModel):
+    raw_csv: str
+
+
+@master_router.post("/intelligence/validate-esa-csv")
+def api_validate_esa_csv(req: ESACsvValidateRequest) -> dict[str, Any]:
+    return load_esa_kelvins_conjunction_csv(req.raw_csv)

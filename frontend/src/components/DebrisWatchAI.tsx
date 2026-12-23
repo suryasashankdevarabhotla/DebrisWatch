@@ -207,6 +207,7 @@ export function DebrisWatchAI({
   }));
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 424, h: 520 });
   const [attachment, setAttachment] = useState<AIUploadedAttachment | null>(null);
+  const [externalUploadConsent, setExternalUploadConsent] = useState(false);
   const [voiceOutputOn, setVoiceOutputOn] = useState(false);
   const [listening, setListening] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -342,9 +343,11 @@ export function DebrisWatchAI({
       timestampUtc: new Date().toISOString(),
     };
     const usedAttachment = attachment;
+    const usedConsent = externalUploadConsent;
     setMessages((prev) => [...prev, userItem, asstPlaceholder]);
     setInput("");
     setAttachment(null);
+    setExternalUploadConsent(false);
     setStreaming(true);
     setStatusNotice(null);
 
@@ -358,6 +361,7 @@ export function DebrisWatchAI({
         activeAlert: null,
         history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content, timestamp_utc: m.timestampUtc })),
         attachment: usedAttachment,
+        externalUploadConsent: usedConsent,
         catalogRows,
         signal: ac.signal,
         onChunk: (partial) => {
@@ -664,9 +668,19 @@ export function DebrisWatchAI({
 
               <footer className="dw-ai-composer">
                 {attachment && (
-                  <div className="dw-ai-context-chip" style={{ margin: 0 }}>
-                    <span>📎 {attachment.filename} ({(attachment.size_bytes / 1024).toFixed(1)} KB)</span>
-                    <button onClick={() => setAttachment(null)} aria-label="Remove attachment">×</button>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <div className="dw-ai-context-chip" style={{ margin: 0 }}>
+                      <span>📎 {attachment.filename} ({(attachment.size_bytes / 1024).toFixed(1)} KB)</span>
+                      <button onClick={() => { setAttachment(null); setExternalUploadConsent(false); }} aria-label="Remove attachment">×</button>
+                    </div>
+                    <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 10, color: "#9eb8d4" }}>
+                      <input
+                        type="checkbox"
+                        checked={externalUploadConsent}
+                        onChange={(e) => setExternalUploadConsent(e.target.checked)}
+                      />
+                      Allow sending attachment to configured external AI/vision provider (off = local analysis only)
+                    </label>
                   </div>
                 )}
                 {statusNotice && <small style={{ color: "#fde68a", fontSize: 10.5 }}>{statusNotice}</small>}

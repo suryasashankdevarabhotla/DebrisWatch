@@ -52,14 +52,25 @@ def search_satellite_imagery(req: AIImagerySearchRequest) -> AIImagerySearchResp
     scenes: list[AIImageryScene] = []
     live_ok = False
 
-    def _query_stac(dt_from: datetime, dt_to: datetime, tag: str, is_hist: bool) -> AIImageryScene | None:
-        payload = {
-            "collections": ["sentinel-2-l2a"],
+    def _query_stac(
+        collection: str,
+        sensor_label: str,
+        imagery_kind: str,
+        res_m: float,
+        dt_from: datetime,
+        dt_to: datetime,
+        tag: str,
+        is_hist: bool,
+        cloud_filter: bool = True,
+    ) -> AIImageryScene | None:
+        payload: dict[str, Any] = {
+            "collections": [collection],
             "bbox": bbox,
             "datetime": f"{dt_from.strftime('%Y-%m-%dT%H:%M:%SZ')}/{dt_to.strftime('%Y-%m-%dT%H:%M:%SZ')}",
             "limit": 3,
-            "query": {"eo:cloud_cover": {"lte": req.max_cloud_pct}},
         }
+        if cloud_filter:
+            payload["query"] = {"eo:cloud_cover": {"lte": req.max_cloud_pct}}
         try:
             with httpx.Client(timeout=4.5) as client:
                 res = client.post(cfg.stac_api_url, json=payload)
@@ -76,33 +87,42 @@ def search_satellite_imagery(req: AIImagerySearchRequest) -> AIImagerySearchResp
                     or (assets.get("rendered_preview") or {}).get("href")
                 )
                 return AIImageryScene(
-                    scene_id=str(feat.get("id") or f"s2-{tag}"),
-                    label=f"{req.location_name} — {tag} (Sentinel-2 L2A)",
-                    sensor="Sentinel-2 MSI (Optical L2A)",
-                    imagery_kind="optical",
+                    scene_id=str(feat.get("id") or f"{collection}-{tag}"),
+                    label=f"{req.location_name} — {tag} ({sensor_label})",
+                    sensor=sensor_label,
+                    imagery_kind=imagery_kind,  # type: ignore[arg-type]
                     acquisition_date_utc=str(props.get("datetime") or ""),
-                    spatial_resolution_m=10.0,
+                    spatial_resolution_m=res_m,
                     cloud_cover_pct=round(float(props.get("eo:cloud_cover")), 1)
                     if props.get("eo:cloud_cover") is not None
                     else None,
-                    source="Copernicus Sentinel-2 via Element84 Earth Search STAC (free public)",
+                    source=f"{sensor_label} via Element84 Earth Search STAC (free public)",
                     source_url=cfg.stac_api_url,
                     preview_url=thumb,
                     bbox=list(feat.get("bbox") or bbox),
                     is_live_fetched=True,
                     is_historical=is_hist,
-                    limitations="10m multispectral optical imagery; clouds obscure ground features.",
+                    limitations=f"{res_m:.0f}m {'SAR radar (cloud-penetrating, speckle noise)' if imagery_kind == 'radar' else 'optical imagery (clouds obscure ground features)'}.",
                 )
         except Exception:
             return None
 
-    recent = _query_stac(start_recent, end_dt, "Latest Available", is_hist=False)
+    recent = _query_stac("sentinel-2-l2a", "Sentinel-2 MSI (Optical L2A)", "optical", 10.0, start_recent, end_dt, "Latest Available", is_hist=False)
     if recent:
         scenes.append(recent)
         live_ok = True
-    hist = _query_stac(start_hist, end_hist, f"~{req.months_back} Months Prior", is_hist=True)
+    hist = _query_stac("sentinel-2-l2a", "Sentinel-2 MSI (Optical L2A)", "optical", 10.0, start_hist, end_hist, f"~{req.months_back} Months Prior", is_hist=True)
     if hist:
         scenes.append(hist)
+        live_ok = True
+    # Real Sentinel-1 SAR (cloud-independent) & Landsat 8/9 optical adapters
+    s1 = _query_stac("sentinel-1-grd", "Sentinel-1 SAR (GRD Radar)", "radar", 10.0, start_recent, end_dt, "Latest Radar", is_hist=False, cloud_filter=False)
+    if s1:
+        scenes.append(s1)
+        live_ok = True
+    l89 = _query_stac("landsat-c2-l2", "Landsat 8/9 OLI (Collection 2 L2)", "optical", 30.0, start_recent, end_dt, "Latest Landsat", is_hist=False)
+    if l89:
+        scenes.append(l89)
         live_ok = True
 
     # Always include transparent bundled local reference layer descriptor so users know what IS offline-available

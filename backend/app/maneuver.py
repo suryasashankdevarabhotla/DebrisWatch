@@ -79,11 +79,44 @@ def evaluate_avoidance_options(
     is_fictional: bool = True,
     target_tca_offset_s: float | None = None,
     baseline_min_sep_km: float | None = None,
+    external_catalog_objects: list[dict] | None = None,
+    external_frame: str = "J2000",
+    max_epoch_skew_days: float = 30.0,
 ) -> AvoidanceAnalysis:
-    """Compare No Action against simulated maneuver alternatives with full catalog re-screening."""
+    """Compare No Action against simulated maneuver alternatives with scenario + optional external catalogue re-screening.
+
+    All positions are compared in a common inertial frame (J2000 ECI) at identical UTC epochs.
+    Incompatible frames or stale/divergent epochs are explicitly excluded and never reported as all-clear.
+    """
     window_end_utc = window_start_utc + timedelta(seconds=duration_s)
     target_meta = secondary_objects[target_secondary_id]
     target_prop: OrbitPropagator = target_meta["propagator"]
+
+    # Validate optional external catalogue objects for common frame & epoch compatibility
+    compatible_ext: list[dict] = []
+    ext_excluded_reasons: list[str] = []
+    if external_catalog_objects is not None:
+        if external_frame.upper() not in ("J2000", "EME2000", "GCRS", "ICRF"):
+            ext_excluded_reasons.append(
+                f"External catalogue frame '{external_frame}' is incompatible with J2000 ECI comparison without transformation."
+            )
+        else:
+            for ext in external_catalog_objects:
+                ext_id = str(ext.get("object_id") or ext.get("norad") or "UNKNOWN")
+                ext_name = str(ext.get("name") or ext_id)
+                ext_prop = ext.get("propagator")
+                ext_ep = ext.get("epoch")
+                if ext_prop is None:
+                    ext_excluded_reasons.append(f"{ext_name} ({ext_id}): missing propagator.")
+                    continue
+                if isinstance(ext_ep, datetime):
+                    skew_days = abs((window_start_utc - ext_ep).total_seconds()) / 86400.0
+                    if skew_days > max_epoch_skew_days:
+                        ext_excluded_reasons.append(
+                            f"{ext_name} ({ext_id}): epoch skew {skew_days:.1f} d exceeds ±{max_epoch_skew_days:.0f} d compatibility limit."
+                        )
+                        continue
+                compatible_ext.append({"object_id": ext_id, "name": ext_name, "propagator": ext_prop})
 
     # Order baseline first so separation_delta_km and original TCA are known deterministically
     ordered_specs = sorted(burn_specs, key=lambda s: (0 if s.is_baseline else 1))
@@ -219,6 +252,35 @@ def evaluate_avoidance_options(
                         min_separation_km=round(hit.min_separation_km, 4),
                         pc=opc.pc,
                         pc_status=opc.pc_status,
+                        violates_safety_threshold=violates,
+                    )
+                )
+
+        # Optional post-maneuver screening against compatible external catalogue objects (common J2000 frame & UTC epochs)
+        for ext in compatible_ext:
+            try:
+                ext_hits = screen_pair(
+                    primary=prop,
+                    secondary=ext["propagator"],
+                    window_start_utc=window_start_utc,
+                    duration_s=duration_s,
+                    threshold_km=10.0,
+                    coarse_step_s=30.0,
+                )
+            except Exception as exc:
+                if not any(ext["object_id"] in r for r in ext_excluded_reasons):
+                    ext_excluded_reasons.append(f"{ext['name']} ({ext['object_id']}): screening failed ({exc}).")
+                continue
+            for hit in ext_hits:
+                violates = hit.min_separation_km < constraints.secondary_min_sep_km
+                secondary_checks.append(
+                    SecondaryEncounterCheck(
+                        object_id=ext["object_id"],
+                        object_name=ext["name"],
+                        tca_utc=hit.tca_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        min_separation_km=round(hit.min_separation_km, 4),
+                        pc=None,
+                        pc_status="UNAVAILABLE",
                         violates_safety_threshold=violates,
                     )
                 )
@@ -389,6 +451,26 @@ def evaluate_avoidance_options(
 
     included_sec = sum(1 for oid in secondary_objects if oid != target_secondary_id)
     excluded_notes = [f"{target_secondary_id}: primary encounter target verified directly, not double-counted as secondary."]
+    excluded_notes.extend(ext_excluded_reasons)
+
+    if external_catalog_objects is None:
+        ver_cov = "scenario-only"
+        residual_note = (
+            "Secondary check covered scenario objects only; full external catalogue was NOT screened. "
+            "Do not interpret zero secondary alerts as global all-clear."
+        )
+    elif len(ext_excluded_reasons) > 0:
+        ver_cov = "partial"
+        residual_note = (
+            f"External catalogue check was partial ({len(compatible_ext)} compatible checked, "
+            f"{len(ext_excluded_reasons)} excluded). Missing coverage is never an all-clear."
+        )
+    else:
+        ver_cov = "complete"
+        residual_note = (
+            f"Checked scenario objects plus all {len(compatible_ext)} compatible external catalogue objects "
+            "in common J2000 ECI frame over the evaluation window. Remaining risk reflects unmodeled perturbations and public element uncertainty."
+        )
 
     return AvoidanceAnalysis(
         supported=True,
@@ -397,6 +479,11 @@ def evaluate_avoidance_options(
         recommendation_summary=summary,
         criterion_summary=criterion_summary,
         options=evaluated,
-        verification_included_objects=included_sec,
+        verification_included_objects=included_sec + len(compatible_ext),
         verification_excluded_reasons=excluded_notes,
+        verification_coverage=ver_cov,
+        verification_window_utc=f"{window_start_utc.strftime('%Y-%m-%dT%H:%M:%SZ')} / {window_end_utc.strftime('%Y-%m-%dT%H:%M:%SZ')}",
+        catalogue_secondary_checked=len(compatible_ext),
+        catalogue_secondary_excluded=len(ext_excluded_reasons),
+        residual_risk_note=residual_note,
     )

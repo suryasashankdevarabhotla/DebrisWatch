@@ -213,6 +213,7 @@ export async function sendAIChatStream(opts: {
   activeAlert: Record<string, unknown> | null;
   history: AIConversationTurn[];
   attachment: AIUploadedAttachment | null;
+  externalUploadConsent?: boolean;
   catalogRows: Satellite[];
   signal: AbortSignal;
   onChunk: (partialText: string) => void;
@@ -229,6 +230,7 @@ export async function sendAIChatStream(opts: {
         history: opts.history.slice(-10),
         attachment: opts.attachment,
         use_external_llm: true,
+        external_upload_consent: Boolean(opts.externalUploadConsent),
       }),
       signal: opts.signal,
     });

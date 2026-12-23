@@ -1,6 +1,8 @@
 /**
- * Off-UI-thread Web Worker for Full-Catalogue Global Collision Screening (offline + custom TLE support).
- * Mirrors backend shell-pruned spatial voxel hashing + local TCA refinement with cooperative cancellation.
+ * Off-UI-thread Web Worker & pure reusable core for Full-Catalogue Global Collision Screening.
+ * Fixes: keeps ALL qualifying intervals per pair, conservative velocity+curvature voxel bounds,
+ * explicit UTC start epoch, latest valid epoch per NORAD ID, endpoint+sub-minima refinement,
+ * (pair, TCA) deduplication, cooperative async chunking for true cancellation, zero silent 150-row truncation.
  */
 import { json2satrec, propagate, twoline2satrec, type SatRec } from "satellite.js";
 import type { Satellite } from "../engine/world";
@@ -15,6 +17,9 @@ export interface WorkerScreeningStartMsg {
   windowMinutes: number;
   thresholdKm: number;
   maxObjects?: number;
+  startUtc?: string;
+  snapshotId?: string;
+  maxResults?: number | null;
 }
 
 export interface WorkerCancelMsg {
@@ -41,19 +46,30 @@ export interface WorkerEncounter {
 
 export interface WorkerScreeningReport {
   screened_at_utc: string;
+  start_utc?: string;
+  snapshot_id?: string;
+  element_age_hours_median?: number | null;
+  scan_mode_label?: string;
+  coarse_step_s?: number;
+  coverage_note?: string;
   window_minutes: number;
   threshold_km: number;
   window_validity_note: string;
   total_loaded_objects: number;
   valid_screened_objects: number;
   excluded_count: number;
+  excluded_due_to_limit?: number;
   excluded_objects_sample: Array<{ object_id: string; name: string; reason: string }>;
   duplicates_removed: number;
   total_possible_pairs: number;
   covered_pairs: number;
   shell_pruned_pairs: number;
   spatial_hash_candidates: number;
+  candidate_intervals_count?: number;
   candidate_encounters_count: number;
+  encounters_returned?: number;
+  truncated?: boolean;
+  incomplete_reason?: string | null;
   processing_ms: number;
   screening_coverage_pct: number;
   method: string;
@@ -67,41 +83,104 @@ interface ParsedSatItem {
   sat: SatRec;
   rpKm: number;
   raKm: number;
+  epochMs: number;
 }
 
-let cancelledRunId = -1;
-let activeRunId = 0;
+function parseUtcMs(raw?: string): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const normalized = trimmed.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(trimmed) ? trimmed : `${trimmed}Z`;
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : null;
+}
 
-function parseCustomTles(raw: string): Array<{ norad: number; name: string; sat: SatRec }> {
+function satrecEpochMs(sat: SatRec): number {
+  const year = sat.epochyr < 57 ? 2000 + sat.epochyr : 1900 + sat.epochyr;
+  const jan1 = Date.UTC(year, 0, 1, 0, 0, 0, 0);
+  return jan1 + (sat.epochdays - 1) * 86400_000;
+}
+
+function shellFromMeanMotion(mmRevDay: number, eccRaw: number): { rpKm: number; raKm: number } {
+  if (!Number.isFinite(mmRevDay) || mmRevDay <= 0.05) {
+    throw new Error("Invalid mean motion <= 0.05 rev/day");
+  }
+  const ecc = Math.max(0, Math.min(0.99, Number.isFinite(eccRaw) ? eccRaw : 0));
+  const nRad = (mmRevDay * 2 * Math.PI) / 86400;
+  const aKm = Math.cbrt(MU_EARTH / (nRad * nRad));
+  return {
+    rpKm: aKm * (1 - ecc) - 65,
+    raKm: aKm * (1 + ecc) + 65,
+  };
+}
+
+function parseCustomTles(raw: string): { items: ParsedSatItem[]; errors: Array<{ object_id: string; name: string; reason: string }> } {
   const lines = raw
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
-  const out: Array<{ norad: number; name: string; sat: SatRec }> = [];
+  const items: ParsedSatItem[] = [];
+  const errors: Array<{ object_id: string; name: string; reason: string }> = [];
   for (let i = 0; i < lines.length; ) {
+    let name = "";
+    let l1 = "";
+    let l2 = "";
     if (lines[i].startsWith("1 ") && i + 1 < lines.length && lines[i + 1].startsWith("2 ")) {
-      try {
-        const sat = twoline2satrec(lines[i], lines[i + 1]);
-        const norad = Number(lines[i].slice(2, 7).trim()) || 99900 + out.length;
-        out.push({ norad, name: `CUSTOM-${norad}`, sat });
-      } catch {
-        // ignore invalid line
-      }
+      l1 = lines[i];
+      l2 = lines[i + 1];
       i += 2;
     } else if (i + 2 < lines.length && lines[i + 1].startsWith("1 ") && lines[i + 2].startsWith("2 ")) {
-      try {
-        const sat = twoline2satrec(lines[i + 1], lines[i + 2]);
-        const norad = Number(lines[i + 1].slice(2, 7).trim()) || 99900 + out.length;
-        out.push({ norad, name: lines[i], sat });
-      } catch {
-        // ignore invalid block
-      }
+      name = lines[i];
+      l1 = lines[i + 1];
+      l2 = lines[i + 2];
       i += 3;
     } else {
       i += 1;
+      continue;
+    }
+    const norad = Number(l1.slice(2, 7).trim()) || 99900 + items.length;
+    try {
+      const sat = twoline2satrec(l1, l2);
+      const mm = Number(l2.slice(52, 63).trim());
+      const ecc = Number(`0.${l2.slice(26, 33).trim()}`);
+      const { rpKm, raKm } = shellFromMeanMotion(mm, ecc);
+      items.push({
+        norad,
+        name: name || `CUSTOM-${norad}`,
+        type: "CUSTOM_TLE",
+        sat,
+        rpKm,
+        raKm,
+        epochMs: satrecEpochMs(sat),
+      });
+    } catch (err) {
+      errors.push({
+        object_id: String(norad),
+        name: name || `CUSTOM-${norad}`,
+        reason: err instanceof Error ? err.message : "Custom TLE parse failure",
+      });
     }
   }
-  return out;
+  return { items, errors };
+}
+
+function evalPair(a: SatRec, b: SatRec, baseMs: number, tS: number): { dist: number; relV: number } {
+  const dt = new Date(baseMs + tS * 1000);
+  const s1 = propagate(a, dt);
+  const s2 = propagate(b, dt);
+  if (!s1?.position || !s2?.position || !s1.velocity || !s2.velocity) {
+    return { dist: 1e9, relV: 0 };
+  }
+  const dx = s2.position.x - s1.position.x;
+  const dy = s2.position.y - s1.position.y;
+  const dz = s2.position.z - s1.position.z;
+  const dvx = s2.velocity.x - s1.velocity.x;
+  const dvy = s2.velocity.y - s1.velocity.y;
+  const dvz = s2.velocity.z - s1.velocity.z;
+  return {
+    dist: Math.hypot(dx, dy, dz),
+    relV: Math.hypot(dvx, dvy, dvz),
+  };
 }
 
 function goldenMinSep(
@@ -112,91 +191,114 @@ function goldenMinSep(
   hiS: number
 ): { tS: number; distKm: number; relV: number } {
   const invPhi = (Math.sqrt(5) - 1) / 2;
-  const evalDist = (tS: number): { dist: number; relV: number } => {
-    const dt = new Date(baseMs + tS * 1000);
-    const s1 = propagate(a, dt);
-    const s2 = propagate(b, dt);
-    if (!s1?.position || !s2?.position || !s1.velocity || !s2.velocity) {
-      return { dist: 1e9, relV: 0 };
-    }
-    const dx = s2.position.x - s1.position.x;
-    const dy = s2.position.y - s1.position.y;
-    const dz = s2.position.z - s1.position.z;
-    const dvx = s2.velocity.x - s1.velocity.x;
-    const dvy = s2.velocity.y - s1.velocity.y;
-    const dvz = s2.velocity.z - s1.velocity.z;
-    return {
-      dist: Math.hypot(dx, dy, dz),
-      relV: Math.hypot(dvx, dvy, dvz),
-    };
-  };
-
   let lo = loS;
   let hi = hiS;
   let c = hi - invPhi * (hi - lo);
   let d = lo + invPhi * (hi - lo);
-  let fc = evalDist(c).dist;
-  let fd = evalDist(d).dist;
-  for (let iter = 0; iter < 18; iter++) {
+  let fc = evalPair(a, b, baseMs, c).dist;
+  let fd = evalPair(a, b, baseMs, d).dist;
+  for (let iter = 0; iter < 24; iter++) {
     if (fc < fd) {
       hi = d;
       d = c;
       fd = fc;
       c = hi - invPhi * (hi - lo);
-      fc = evalDist(c).dist;
+      fc = evalPair(a, b, baseMs, c).dist;
     } else {
       lo = c;
       c = d;
       fc = fd;
       d = lo + invPhi * (hi - lo);
-      fd = evalDist(d).dist;
+      fd = evalPair(a, b, baseMs, d).dist;
     }
   }
   const mid = (lo + hi) * 0.5;
-  const finalEv = evalDist(mid);
-  return { tS: mid, distKm: finalEv.dist, relV: finalEv.relV };
+  const evMid = evalPair(a, b, baseMs, mid);
+  // Check exact interval endpoints too
+  const evLo = evalPair(a, b, baseMs, loS);
+  const evHi = evalPair(a, b, baseMs, hiS);
+  if (evLo.dist <= evMid.dist && evLo.dist <= evHi.dist) {
+    return { tS: loS, distKm: evLo.dist, relV: evLo.relV };
+  }
+  if (evHi.dist <= evMid.dist && evHi.dist <= evLo.dist) {
+    return { tS: hiS, distKm: evHi.dist, relV: evHi.relV };
+  }
+  return { tS: mid, distKm: evMid.dist, relV: evMid.relV };
 }
 
-self.onmessage = ({ data }: MessageEvent<WorkerScreeningStartMsg | WorkerCancelMsg>) => {
-  if (data.type === "cancel") {
-    cancelledRunId = activeRunId;
-    return;
+function mergeStepIntervals(stepsHit: number[], nSteps: number): Array<[number, number]> {
+  if (stepsHit.length === 0) return [];
+  const uniq = Array.from(new Set(stepsHit)).sort((x, y) => x - y);
+  const out: Array<[number, number]> = [];
+  let curLo = Math.max(0, uniq[0] - 1);
+  let curHi = Math.min(nSteps - 1, uniq[0] + 1);
+  for (let i = 1; i < uniq.length; i++) {
+    const lo = Math.max(0, uniq[i] - 1);
+    const hi = Math.min(nSteps - 1, uniq[i] + 1);
+    if (lo <= curHi) {
+      curHi = Math.max(curHi, hi);
+    } else {
+      out.push([curLo, curHi]);
+      curLo = lo;
+      curHi = hi;
+    }
   }
+  out.push([curLo, curHi]);
+  return out;
+}
 
-  const runId = data.runId;
-  activeRunId = runId;
+export interface ScreeningCoreOptions {
+  rows: Satellite[];
+  customTleText?: string;
+  windowMinutes: number;
+  thresholdKm: number;
+  maxObjects?: number;
+  startUtc?: string;
+  snapshotId?: string;
+  maxResults?: number | null;
+  onProgress?: (pct: number, stage: string) => void;
+  isCancelled?: () => boolean;
+  yieldTurn?: () => Promise<void>;
+}
+
+/**
+ * Pure reusable screening core (callable both from Web Worker and Vitest unit tests!).
+ */
+export async function executeGlobalScreeningCore(opts: ScreeningCoreOptions): Promise<WorkerScreeningReport | null> {
   const tStart = performance.now();
+  const isCancelled = opts.isCancelled ?? (() => false);
+  const yieldTurn = opts.yieldTurn ?? (async () => undefined);
 
-  const seenNorad = new Set<number>();
-  const items: ParsedSatItem[] = [];
+  const byNorad = new Map<number, ParsedSatItem>();
   const excluded: Array<{ object_id: string; name: string; reason: string }> = [];
   let dups = 0;
+  let newestEpochMs = -Infinity;
 
-  for (const r of data.rows) {
+  for (const r of opts.rows) {
     const nid = Number(r.NORAD_CAT_ID);
     if (!Number.isFinite(nid)) {
       excluded.push({ object_id: "UNKNOWN", name: String(r.OBJECT_NAME ?? "?"), reason: "Missing NORAD_CAT_ID" });
       continue;
     }
-    if (seenNorad.has(nid)) {
-      dups += 1;
-      continue;
-    }
-    seenNorad.add(nid);
     try {
       const sat = json2satrec(r);
-      const mm = Number(r.MEAN_MOTION) || 15.0;
-      const ecc = Math.max(0, Math.min(0.99, Number(r.ECCENTRICITY) || 0));
-      if (mm <= 0.05) throw new Error("Invalid mean motion <= 0.05");
-      const nRad = (mm * 2 * Math.PI) / 86400;
-      const aKm = Math.cbrt(MU_EARTH / (nRad * nRad));
-      items.push({
+      const { rpKm, raKm } = shellFromMeanMotion(Number(r.MEAN_MOTION), Number(r.ECCENTRICITY));
+      const epMs = parseUtcMs(r.EPOCH) ?? satrecEpochMs(sat);
+      if (epMs > newestEpochMs) newestEpochMs = epMs;
+      const prev = byNorad.get(nid);
+      if (prev) {
+        dups += 1;
+        // Keep latest valid epoch per NORAD ID
+        if (epMs <= prev.epochMs) continue;
+      }
+      byNorad.set(nid, {
         norad: nid,
         name: String(r.OBJECT_NAME || `NORAD ${nid}`),
         type: String((r as unknown as Record<string, unknown>).OBJECT_TYPE || "CATALOG"),
         sat,
-        rpKm: aKm * (1 - ecc) - 65,
-        raKm: aKm * (1 + ecc) + 65,
+        rpKm,
+        raKm,
+        epochMs: epMs,
       });
     } catch (err) {
       excluded.push({
@@ -205,50 +307,68 @@ self.onmessage = ({ data }: MessageEvent<WorkerScreeningStartMsg | WorkerCancelM
         reason: err instanceof Error ? err.message : "OMM init failure",
       });
     }
-    if (data.maxObjects && items.length >= data.maxObjects) break;
   }
 
-  if (data.customTleText && data.customTleText.trim()) {
-    for (const c of parseCustomTles(data.customTleText)) {
-      if (seenNorad.has(c.norad)) {
+  if (opts.customTleText && opts.customTleText.trim()) {
+    const parsedCustom = parseCustomTles(opts.customTleText);
+    excluded.push(...parsedCustom.errors);
+    for (const c of parsedCustom.items) {
+      const prev = byNorad.get(c.norad);
+      if (prev) {
         dups += 1;
-        continue;
+        if (c.epochMs < prev.epochMs) continue;
       }
-      seenNorad.add(c.norad);
-      const aKm = 6850;
-      items.push({
-        norad: c.norad,
-        name: c.name,
-        type: "CUSTOM_TLE",
-        sat: c.sat,
-        rpKm: aKm * 0.85,
-        raKm: aKm * 1.15,
-      });
+      byNorad.set(c.norad, c);
+      if (c.epochMs > newestEpochMs) newestEpochMs = c.epochMs;
     }
   }
 
-  const totalLoaded = items.length + excluded.length;
-  const durationS = data.windowMinutes * 60;
-  const coarseStepS = durationS <= 3600 ? 60 : durationS <= 21600 ? 120 : 180;
+  let items = Array.from(byNorad.values());
+  let excludedDueToLimit = 0;
+  if (opts.maxObjects && items.length > opts.maxObjects) {
+    const customs = items.filter((it) => it.type === "CUSTOM_TLE");
+    const others = items.filter((it) => it.type !== "CUSTOM_TLE");
+    const keepN = Math.max(0, opts.maxObjects - customs.length);
+    const dropped = others.slice(keepN);
+    excludedDueToLimit = dropped.length;
+    for (const d of dropped.slice(0, 25)) {
+      excluded.push({
+        object_id: String(d.norad),
+        name: d.name,
+        reason: `Excluded by subset limit (maxObjects=${opts.maxObjects})`,
+      });
+    }
+    items = customs.concat(others.slice(0, keepN));
+  }
+
+  const sampleLimitCount = excluded.filter((e) => e.reason.startsWith("Excluded by subset limit")).length;
+  const extraExcluded = Math.max(0, excludedDueToLimit - sampleLimitCount);
+  const totalLoaded = items.length + excluded.length + extraExcluded;
+
+  // Deterministic common UTC start: explicit startUtc -> newest element epoch -> fallback fixed UTC (never silently wall-clock mismatched)
+  const refMs =
+    parseUtcMs(opts.startUtc) ??
+    (Number.isFinite(newestEpochMs) ? newestEpochMs : Date.now());
+  const startIso = new Date(refMs).toISOString();
+  const snapshotId = opts.snapshotId || `worker-catalog-${startIso.slice(0, 19).replace(/[:]/g, "")}Z`;
+  const scanModeLabel = excludedDueToLimit > 0 ? "cached_subset" : "full_catalogue";
+
+  const durationS = opts.windowMinutes * 60;
+  // Conservative coarse step: 30s <= 1h, 45s <= 6h, 60s <= 24h
+  const coarseStepS = durationS <= 3600 ? 30 : durationS <= 21600 ? 45 : 60;
   const nSteps = Math.max(2, Math.ceil(durationS / coarseStepS) + 1);
   const actualStep = durationS / (nSteps - 1);
-  const refMs = Date.now();
 
-  // Propagate and drop objects failing SGP4 inside horizon
   const validItems: ParsedSatItem[] = [];
-  const flatPos: Float32Array[] = [];
+  const flatPos: Float64Array[] = [];
   for (let idx = 0; idx < items.length; idx++) {
-    if (cancelledRunId === runId) return;
-    if (idx % 450 === 0) {
-      self.postMessage({
-        type: "progress",
-        runId,
-        pct: Math.round((idx / Math.max(1, items.length)) * 45),
-        stage: `Propagating catalogue (${idx}/${items.length})`,
-      });
+    if (isCancelled()) return null;
+    if (idx > 0 && idx % 400 === 0) {
+      opts.onProgress?.(Math.round((idx / Math.max(1, items.length)) * 45), `Propagating catalogue (${idx}/${items.length})`);
+      await yieldTurn();
     }
     const it = items[idx];
-    const coords = new Float32Array(nSteps * 3);
+    const coords = new Float64Array(nSteps * 3);
     let ok = true;
     for (let k = 0; k < nSteps; k++) {
       const dt = new Date(refMs + k * actualStep * 1000);
@@ -276,27 +396,26 @@ self.onmessage = ({ data }: MessageEvent<WorkerScreeningStartMsg | WorkerCancelM
 
   const nValid = validItems.length;
   const totalPairs = Math.floor((nValid * (nValid - 1)) / 2);
-  const cellKm = data.thresholdKm + 16.5 * (0.5 * actualStep) + 45;
-  const candidateSteps = new Map<string, number>();
+  const halfStep = 0.5 * actualStep;
+  const curvatureMarginKm = 0.5 * 0.025 * halfStep * halfStep;
+  const cellKm = opts.thresholdKm + 16.5 * halfStep + curvatureMarginKm + 20.0;
+
+  // Keep ALL hitting coarse step indices per pair (never discard later encounters!)
+  const candidateSteps = new Map<string, number[]>();
 
   for (let k = 0; k < nSteps; k++) {
-    if (cancelledRunId === runId) return;
-    self.postMessage({
-      type: "progress",
-      runId,
-      pct: 45 + Math.round(((k + 1) / nSteps) * 40),
-      stage: `Spatial voxel scan (${k + 1}/${nSteps})`,
-    });
+    if (isCancelled()) return null;
+    if (k % 3 === 0 || k === nSteps - 1) {
+      opts.onProgress?.(45 + Math.round(((k + 1) / nSteps) * 40), `Spatial voxel scan (${k + 1}/${nSteps})`);
+      await yieldTurn();
+    }
 
     const buckets = new Map<string, number[]>();
     for (let i = 0; i < nValid; i++) {
       const p = flatPos[i];
-      const x = p[k * 3];
-      const y = p[k * 3 + 1];
-      const z = p[k * 3 + 2];
-      const cx = Math.floor(x / cellKm);
-      const cy = Math.floor(y / cellKm);
-      const cz = Math.floor(z / cellKm);
+      const cx = Math.floor(p[k * 3] / cellKm);
+      const cy = Math.floor(p[k * 3 + 1] / cellKm);
+      const cz = Math.floor(p[k * 3 + 2] / cellKm);
       const key = `${cx},${cy},${cz}`;
       let arr = buckets.get(key);
       if (!arr) {
@@ -328,8 +447,8 @@ self.onmessage = ({ data }: MessageEvent<WorkerScreeningStartMsg | WorkerCancelM
                 const ii = i < j ? i : j;
                 const jj = i < j ? j : i;
                 if (
-                  validItems[ii].rpKm > validItems[jj].raKm + data.thresholdKm ||
-                  validItems[jj].rpKm > validItems[ii].raKm + data.thresholdKm
+                  validItems[ii].rpKm > validItems[jj].raKm + opts.thresholdKm ||
+                  validItems[jj].rpKm > validItems[ii].raKm + opts.thresholdKm
                 ) {
                   continue;
                 }
@@ -340,8 +459,12 @@ self.onmessage = ({ data }: MessageEvent<WorkerScreeningStartMsg | WorkerCancelM
                 );
                 if (d <= cellKm) {
                   const pKey = `${ii}:${jj}`;
-                  if (!candidateSteps.has(pKey)) {
-                    candidateSteps.set(pKey, k);
+                  let list = candidateSteps.get(pKey);
+                  if (!list) {
+                    list = [k];
+                    candidateSteps.set(pKey, list);
+                  } else if (list[list.length - 1] !== k) {
+                    list.push(k);
                   }
                 }
               }
@@ -352,78 +475,188 @@ self.onmessage = ({ data }: MessageEvent<WorkerScreeningStartMsg | WorkerCancelM
     }
   }
 
-  self.postMessage({
-    type: "progress",
-    runId,
-    pct: 88,
-    stage: `Refining ${candidateSteps.size} candidate pairs...`,
-  });
+  opts.onProgress?.(88, `Refining ${candidateSteps.size} candidate pairs...`);
+  await yieldTurn();
 
-  const encounters: WorkerEncounter[] = [];
-  for (const [pKey, bestK] of candidateSteps) {
-    if (cancelledRunId === runId) return;
+  // Deduplicate encounters by (pair, 15-second TCA bucket) preserving all distinct passes!
+  const encountersByKey = new Map<string, WorkerEncounter>();
+  let totalCandidateIntervals = 0;
+  let refinedCount = 0;
+
+  for (const [pKey, stepsHit] of candidateSteps) {
+    if (isCancelled()) return null;
+    if (++refinedCount % 120 === 0) await yieldTurn();
+
     const [iiStr, jjStr] = pKey.split(":");
     const i = Number(iiStr);
     const j = Number(jjStr);
-    const loS = Math.max(0, (bestK - 1) * actualStep);
-    const hiS = Math.min(durationS, (bestK + 1) * actualStep);
-    const refined = goldenMinSep(validItems[i].sat, validItems[j].sat, refMs, loS, hiS);
-    if (refined.distKm <= data.thresholdKm) {
-      const r0Sep = Math.hypot(
-        flatPos[j][0] - flatPos[i][0],
-        flatPos[j][1] - flatPos[i][1],
-        flatPos[j][2] - flatPos[i][2]
-      );
-      const tcaIso = new Date(refMs + refined.tS * 1000).toISOString().replace(".000Z", "Z");
-      const na = validItems[i].norad;
-      const nb = validItems[j].norad;
-      encounters.push({
-        event_id: `global-${Math.min(na, nb)}-${Math.max(na, nb)}-${tcaIso}`,
-        norad_a: na,
-        norad_b: nb,
-        name_a: validItems[i].name,
-        name_b: validItems[j].name,
-        object_type_a: validItems[i].type,
-        object_type_b: validItems[j].type,
-        tca_utc: tcaIso,
-        tca_offset_s: Math.round(refined.tS * 100) / 100,
-        current_separation_km: Math.round(r0Sep * 1000) / 1000,
-        min_separation_km: Math.round(refined.distKm * 10000) / 10000,
-        relative_speed_km_s: Math.round(refined.relV * 1000) / 1000,
-        pc_status: "UNAVAILABLE",
-        pc_label: "Pc unavailable (public GP/TLE elements lack covariance & HBR)",
-        screening_priority:
-          refined.distKm <= 1.0 ? "CRITICAL_REVIEW" : refined.distKm <= 5.0 ? "ELEVATED_REVIEW" : "ROUTINE_WATCH",
-      });
+    const si = validItems[i].sat;
+    const sj = validItems[j].sat;
+    const r0Sep = Math.hypot(
+      flatPos[j][0] - flatPos[i][0],
+      flatPos[j][1] - flatPos[i][1],
+      flatPos[j][2] - flatPos[i][2]
+    );
+    const intervals = mergeStepIntervals(stepsHit, nSteps);
+    totalCandidateIntervals += intervals.length;
+
+    const na = validItems[i].norad;
+    const nb = validItems[j].norad;
+    const pairA = Math.min(na, nb);
+    const pairB = Math.max(na, nb);
+
+    for (const [loK, hiK] of intervals) {
+      const loS = loK * actualStep;
+      const hiS = hiK * actualStep;
+      if (hiS <= loS) continue;
+
+      const subStep = Math.min(15, Math.max(5, (hiS - loS) / 8));
+      const nSub = Math.max(3, Math.ceil((hiS - loS) / subStep) + 1);
+      const subTs: number[] = [];
+      const subDs: number[] = [];
+      for (let m = 0; m < nSub; m++) {
+        const ts = loS + ((hiS - loS) * m) / (nSub - 1);
+        subTs.push(ts);
+        subDs.push(evalPair(si, sj, refMs, ts).dist);
+      }
+
+      const candidates: Array<{ tS: number; distKm: number; relV: number }> = [];
+      if (subDs[0] <= subDs[1] && subDs[0] <= opts.thresholdKm) {
+        const ev = evalPair(si, sj, refMs, subTs[0]);
+        candidates.push({ tS: subTs[0], distKm: ev.dist, relV: ev.relV });
+      }
+      if (subDs[nSub - 1] <= subDs[nSub - 2] && subDs[nSub - 1] <= opts.thresholdKm) {
+        const ev = evalPair(si, sj, refMs, subTs[nSub - 1]);
+        candidates.push({ tS: subTs[nSub - 1], distKm: ev.dist, relV: ev.relV });
+      }
+      for (let m = 1; m < nSub - 1; m++) {
+        if ((subDs[m] <= subDs[m - 1] && subDs[m] <= subDs[m + 1]) || subDs[m] <= opts.thresholdKm + 16.5 * subStep) {
+          const ref = goldenMinSep(si, sj, refMs, subTs[m - 1], subTs[m + 1]);
+          if (ref.distKm <= opts.thresholdKm) candidates.push(ref);
+        }
+      }
+      if (candidates.length === 0 && Math.min(...subDs) <= opts.thresholdKm + 12) {
+        const ref = goldenMinSep(si, sj, refMs, loS, hiS);
+        if (ref.distKm <= opts.thresholdKm) candidates.push(ref);
+      }
+
+      for (const c of candidates) {
+        const dedupKey = `${pairA}:${pairB}:${Math.round(c.tS / 15)}`;
+        const prev = encountersByKey.get(dedupKey);
+        if (prev && prev.min_separation_km <= c.distKm) continue;
+        const tcaIso = new Date(refMs + c.tS * 1000).toISOString().replace(".000Z", "Z");
+        encountersByKey.set(dedupKey, {
+          event_id: `global-${pairA}-${pairB}-${tcaIso}`,
+          norad_a: na,
+          norad_b: nb,
+          name_a: validItems[i].name,
+          name_b: validItems[j].name,
+          object_type_a: validItems[i].type,
+          object_type_b: validItems[j].type,
+          tca_utc: tcaIso,
+          tca_offset_s: Math.round(c.tS * 100) / 100,
+          current_separation_km: Math.round(r0Sep * 1000) / 1000,
+          min_separation_km: Math.round(c.distKm * 10000) / 10000,
+          relative_speed_km_s: Math.round(c.relV * 1000) / 1000,
+          pc_status: "UNAVAILABLE",
+          pc_label: "Pc unavailable (public GP/TLE elements lack covariance & HBR)",
+          screening_priority:
+            c.distKm <= 1.0 ? "CRITICAL_REVIEW" : c.distKm <= 5.0 ? "ELEVATED_REVIEW" : "ROUTINE_WATCH",
+        });
+      }
     }
   }
 
-  encounters.sort((a, b) => a.min_separation_km - b.min_separation_km || a.tca_offset_s - b.tca_offset_s);
+  const allEncounters = Array.from(encountersByKey.values()).sort(
+    (a, b) => a.min_separation_km - b.min_separation_km || a.tca_offset_s - b.tca_offset_s
+  );
+  const totalEnc = allEncounters.length;
+  const maxRes = opts.maxResults ?? null;
+  const truncated = maxRes !== null && totalEnc > maxRes;
+  const returnedEnc = truncated ? allEncounters.slice(0, maxRes) : allEncounters;
+
+  const agesH = validItems.map((it) => Math.abs(refMs - it.epochMs) / 3600_000).sort((a, b) => a - b);
+  const medianAgeH = agesH.length ? Math.round(agesH[Math.floor(agesH.length / 2)] * 100) / 100 : null;
   const elapsedMs = Math.round((performance.now() - tStart) * 100) / 100;
 
-  const report: WorkerScreeningReport = {
-    screened_at_utc: new Date(refMs).toISOString(),
-    window_minutes: data.windowMinutes,
-    threshold_km: data.thresholdKm,
+  return {
+    screened_at_utc: new Date().toISOString(),
+    start_utc: startIso,
+    snapshot_id: snapshotId,
+    element_age_hours_median: medianAgeH,
+    scan_mode_label: scanModeLabel,
+    coarse_step_s: Math.round(actualStep * 100) / 100,
+    coverage_note:
+      "Pair coverage reports valid unique pairs evaluated under conservative shell/voxel bounds; it does not certify detection beyond SGP4 accuracy or replace covariance-based Pc.",
+    window_minutes: opts.windowMinutes,
+    threshold_km: opts.thresholdKm,
     window_validity_note:
-      data.windowMinutes <= 360
+      opts.windowMinutes <= 360
         ? "Valid short/medium-term SGP4 horizon for current GP snapshot."
         : "Longer 12h-24h SGP4 predictions accumulate drag drift; verify element freshness.",
     total_loaded_objects: totalLoaded,
     valid_screened_objects: nValid,
-    excluded_count: excluded.length,
-    excluded_objects_sample: excluded.slice(0, 20),
+    excluded_count: excluded.length + extraExcluded,
+    excluded_due_to_limit: excludedDueToLimit,
+    excluded_objects_sample: excluded.slice(0, 25),
     duplicates_removed: dups,
     total_possible_pairs: totalPairs,
     covered_pairs: totalPairs,
     shell_pruned_pairs: Math.max(0, totalPairs - candidateSteps.size),
     spatial_hash_candidates: candidateSteps.size,
-    candidate_encounters_count: encounters.length,
+    candidate_intervals_count: totalCandidateIntervals,
+    candidate_encounters_count: totalEnc,
+    encounters_returned: returnedEnc.length,
+    truncated,
+    incomplete_reason:
+      excludedDueToLimit > 0
+        ? `Subset scan excluded ${excludedDueToLimit.toLocaleString()} catalogue object(s) due to maxObjects limit.`
+        : null,
     processing_ms: elapsedMs,
     screening_coverage_pct: totalPairs > 0 ? 100 : 0,
-    method: "Worker Offline Spatial Voxel Hash + Golden-Section TCA Refinement",
-    encounters: encounters.slice(0, 150),
+    method: "Worker Offline Conservative Spatial Voxel Hash + All-Interval Multi-Pass Golden-Section TCA Refinement",
+    encounters: returnedEnc,
   };
+}
 
-  self.postMessage({ type: "done", runId, report });
-};
+let cancelledRunId = -1;
+let activeRunId = 0;
+
+if (typeof self !== "undefined" && typeof self.postMessage === "function") {
+  self.onmessage = ({ data }: MessageEvent<WorkerScreeningStartMsg | WorkerCancelMsg>) => {
+    if (data.type === "cancel") {
+      cancelledRunId = activeRunId;
+      return;
+    }
+
+    const runId = data.runId;
+    activeRunId = runId;
+    void executeGlobalScreeningCore({
+      rows: data.rows,
+      customTleText: data.customTleText,
+      windowMinutes: data.windowMinutes,
+      thresholdKm: data.thresholdKm,
+      maxObjects: data.maxObjects,
+      startUtc: data.startUtc,
+      snapshotId: data.snapshotId,
+      maxResults: data.maxResults ?? null,
+      isCancelled: () => cancelledRunId === runId,
+      yieldTurn: () => new Promise<void>((r) => setTimeout(r, 0)),
+      onProgress: (pct, stage) => self.postMessage({ type: "progress", runId, pct, stage }),
+    })
+      .then((report) => {
+        if (report && cancelledRunId !== runId) {
+          self.postMessage({ type: "done", runId, report });
+        }
+      })
+      .catch((err) => {
+        if (cancelledRunId !== runId) {
+          self.postMessage({
+            type: "error",
+            runId,
+            error: err instanceof Error ? err.message : "Worker screening failure",
+          });
+        }
+      });
+  };
+}

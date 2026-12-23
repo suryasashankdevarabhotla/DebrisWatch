@@ -26,6 +26,7 @@ from .schemas import (
 from .tools import (
     execute_named_tool,
     investigate_emergency,
+    tool_compare_satellites,
     tool_get_active_alerts,
     tool_get_collision_risk_and_simulation,
     tool_get_reentry_summary,
@@ -94,6 +95,75 @@ def _localize_greeting(lang: SupportedLanguage, en_text: str) -> str:
     return en_text
 
 
+def _localized_core(lang: SupportedLanguage, en: str, hi: str, te: str) -> str:
+    if lang == "hi":
+        return hi
+    if lang == "te":
+        return te
+    return en
+
+
+def _normalize_multilingual_intent(msg: str) -> str:
+    """Map common Hindi & Telugu phrases to English intent keywords for local offline routing."""
+    low = msg.lower()
+    # Hindi intent mapping
+    if any(k in msg for k in ("टकराव", "जोखिम", "पास आ", "खतरा", "नज़दीकी")):
+        low += " collision risk approaching"
+    if any(k in msg for k in ("तुलना", "अंतर")):
+        low += " compare"
+    if any(k in msg for k in ("पॉइंट नीमो", "नीमो")):
+        low += " point nemo"
+    if any(k in msg for k in ("आपातकाल", "बैटरी", "समस्या", "स्वास्थ्य")):
+        low += " emergency health problem"
+    if any(k in msg for k in ("प्रक्षेपण", "रॉकेट")):
+        low += " launch rocket"
+    if any(k in msg for k in ("पूरी पृथ्वी", "रीसेट")):
+        low += " whole earth"
+    if any(k in msg for k in ("रोकें", "पॉज़")):
+        low += " pause"
+    # Telugu intent mapping
+    if any(k in msg for k in ("ఢీ", "ప్రమాదం", "దగ్గరకు", "సమీప")):
+        low += " collision risk approaching"
+    if any(k in msg for k in ("పోల్చండి", "పోలిక", "తేడా")):
+        low += " compare"
+    if any(k in msg for k in ("పాయింట్ నీమో", "నీమో")):
+        low += " point nemo"
+    if any(k in msg for k in ("అత్యవసర", "బ్యాటరీ", "సమస్య", "ఆరోగ్యం")):
+        low += " emergency health problem"
+    if any(k in msg for k in ("ప్రయోగం", "రాకెట్")):
+        low += " launch rocket"
+    if any(k in msg for k in ("మొత్తం భూమి", "రీసెట్")):
+        low += " whole earth"
+    if any(k in msg for k in ("పాజ్", "ఆపండి")):
+        low += " pause"
+    return low
+
+
+def _extract_sat_alias(phrase: str) -> str | None:
+    p = phrase.strip().lower().strip(" ?!.,")
+    if not p:
+        return None
+    m = re.search(r"\b(\d{4,6})\b", p)
+    if m:
+        return m.group(1)
+    if "international space station" in p or re.search(r"\biss\b", p):
+        return "25544"
+    if "hubble" in p or re.search(r"\bhst\b", p):
+        return "20580"
+    if "tiangong" in p or "tianhe" in p or "css" in p:
+        return "48274"
+    if "sentinel-2" in p or "sentinel 2" in p:
+        return "SENTINEL-2"
+    if "landsat 9" in p:
+        return "LANDSAT 9"
+    if "landsat 8" in p:
+        return "LANDSAT 8"
+    if "noaa 20" in p or "noaa-20" in p:
+        return "NOAA 20"
+    cleaned = re.sub(r"\b(the|satellite|spacecraft|object|with|to)\b", "", p).strip()
+    return cleaned if len(cleaned) >= 2 else None
+
+
 def _localize_suffix(lang: SupportedLanguage) -> str:
     if lang == "te":
         return "\n\n(సూచన: గ్లోబ్‌పై చూపడానికి లేదా మరింత వివరాల కోసం క్రింది బటన్‌లను నొక్కండి. ఇది పౌర భద్రతా అనుకరణ మాత్రమే.)"
@@ -110,8 +180,13 @@ def _extract_location(low: str) -> tuple[str, float, float, int] | None:
 
 
 def _synthesize_with_external_llm(req: AIChatRequest, base_reply: str, tools: list[AIToolExecutionRecord]) -> str | None:
-    """Optionally polish grounded tool results with configured external LLM without fabricating numbers."""
+    """Optionally polish grounded tool results with configured external LLM without fabricating numbers.
+
+    Never sends uploaded attachment contents externally unless external_upload_consent=True.
+    """
     if not req.use_external_llm:
+        return None
+    if req.attachment is not None and not req.external_upload_consent:
         return None
     cfg = load_ai_config()
     if cfg.provider not in ("openai", "gemini", "ollama", "custom"):
@@ -233,12 +308,116 @@ def _finalize_response(
 def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
     """Process conversational request via guarded deterministic tool planning + optional LLM synthesis."""
     msg = req.message.strip()
-    low = msg.lower()
+    low = _normalize_multilingual_intent(msg)
     sel = req.selected_satellite
+    ref_clock = req.simulation_clock_utc
     tools: list[AIToolExecutionRecord] = []
     blocks: list[AIRichBlock] = []
     commands: list[AIClientCommand] = []
     actions: list[AIActionCard] = []
+
+    # 0. Active operator alert investigation shortcut (never falls back to fictional battery model)
+    if req.active_alert and any(k in low for k in ("this alert", "current alert", "investigate alert", "this emergency", "what caused this")):
+        inv = investigate_emergency(
+            AIEmergencyInvestigationRequest(
+                scenario_mode="custom_alert",
+                satellite_name=sel.object_name if sel else req.active_alert.get("satellite_name"),
+                norad_id=sel.norad_id if sel else req.active_alert.get("norad_id"),
+                alert_payload=req.active_alert,
+            )
+        )
+        blocks.append(
+            AIRichBlock(
+                kind="emergency_card",
+                title=f"Active Alert Investigation · {inv.satellite_name}",
+                data={
+                    "severity": inv.severity,
+                    "severity_label": inv.severity_label,
+                    "headline": inv.headline,
+                    "recommended": inv.recommended_option,
+                    "answers_preview": inv.answers_15[:5],
+                },
+            )
+        )
+        commands.append(AIClientCommand(command="open_alerts_window", params={"investigation": inv.model_dump()}, label="Open Alert Evidence"))
+        return _finalize_response(
+            req=req,
+            reply=_localized_core(
+                req.language,
+                f"Investigating active alert for **{inv.satellite_name}**: {inv.headline} Source: `{', '.join(inv.sources)}`. Cause & confirmed damage remain strictly grounded in reported evidence.",
+                f"सक्रिय अलर्ट की जाँच **{inv.satellite_name}**: {inv.headline}। स्रोत: `{', '.join(inv.sources)}`।",
+                f"యాక్టివ్ అలర్ట్ పరిశీలన **{inv.satellite_name}**: {inv.headline}. మూలం: `{', '.join(inv.sources)}`.",
+            ),
+            technical=inv.remaining_uncertainty,
+            confidence="Grounded directly in supplied alert payload (no synthetic fallback)",
+            tools=[],
+            blocks=blocks,
+            commands=commands,
+            actions=[AIActionCard(label="Open Alert Evidence", action_type="investigate_alert", command=commands[0])],
+            suggestions=["Are any objects approaching it?", "Generate a report"],
+            report_payload={"kind": "emergency_investigation", "title": f"Alert Investigation — {inv.satellite_name}", "data": inv.model_dump()},
+        )
+
+    # 0b. Two-satellite comparison ("Compare ISS and Hubble", "ISS vs Hubble")
+    cmp_match = re.search(r"compare\s+(.+?)\s+(?:and|with|vs\.?|versus)\s+(.+)", msg, re.IGNORECASE)
+    if not cmp_match:
+        cmp_match = re.search(r"([A-Za-z0-9\- ]{2,28})\s+(?:vs\.?|versus)\s+([A-Za-z0-9\- ]{2,28})", msg, re.IGNORECASE)
+    if cmp_match and not any(k in low for k in ("avoidance", "option", "recovery", "tracking", "imagery", "location", "months")):
+        qa = _extract_sat_alias(cmp_match.group(1))
+        qb = _extract_sat_alias(cmp_match.group(2))
+        if qa and qb and qa != qb:
+            t_cmp = tool_compare_satellites(qa, qb)
+            tools.append(t_cmp)
+            sa = t_cmp.payload.get("sat_a")
+            sb = t_cmp.payload.get("sat_b")
+            if sa and sb:
+                blocks.append(
+                    AIRichBlock(
+                        kind="comparison_table",
+                        title=f"Satellite Comparison · {sa['name']} vs {sb['name']}",
+                        data={
+                            "headers": ["Parameter", f"{sa['name']} ({sa['norad_id']})", f"{sb['name']} ({sb['norad_id']})"],
+                            "rows": [
+                                ["COSPAR ID", sa.get("object_id") or "—", sb.get("object_id") or "—"],
+                                ["Mean Altitude (km)", str(sa["mean_altitude_km"]), str(sb["mean_altitude_km"])],
+                                ["Apogee / Perigee (km)", f"{sa['apogee_km']} / {sa['perigee_km']}", f"{sb['apogee_km']} / {sb['perigee_km']}"],
+                                ["Inclination (°)", str(sa["inclination_deg"]), str(sb["inclination_deg"])],
+                                ["Orbital Period (min)", str(sa["period_min"]), str(sb["period_min"])],
+                                ["Eccentricity", str(sa["eccentricity"]), str(sb["eccentricity"])],
+                                ["Epoch UTC", str(sa.get("epoch_utc") or "—")[:19], str(sb.get("epoch_utc") or "—")[:19]],
+                            ],
+                        },
+                    )
+                )
+                commands.append(AIClientCommand(command="focus_satellite", params={"norad_id": sa["norad_id"], "name": sa["name"]}, label=f"Focus {sa['name']}"))
+                reply_en = (
+                    f"Compared **{sa['name']}** (`NORAD {sa['norad_id']}`) vs **{sb['name']}** (`NORAD {sb['norad_id']}`): "
+                    f"mean altitude **{sa['mean_altitude_km']} km** vs **{sb['mean_altitude_km']} km** (`Δ {t_cmp.payload['delta_altitude_km']:+.1f} km`), "
+                    f"inclination **{sa['inclination_deg']}°** vs **{sb['inclination_deg']}°** (`Δ {t_cmp.payload['delta_inclination_deg']:+.2f}°`), "
+                    f"period **{sa['period_min']} min** vs **{sb['period_min']} min**."
+                )
+                reply_hi = (
+                    f"नमस्ते! **{sa['name']}** (`{sa['norad_id']}`) और **{sb['name']}** (`{sb['norad_id']}`) की तुलना: "
+                    f"ऊँचाई **{sa['mean_altitude_km']} km** बनाम **{sb['mean_altitude_km']} km**, झुकाव **{sa['inclination_deg']}°** बनाम **{sb['inclination_deg']}°**।"
+                )
+                reply_te = (
+                    f"నమస్కారం! **{sa['name']}** (`{sa['norad_id']}`) మరియు **{sb['name']}** (`{sb['norad_id']}`) పోలిక: "
+                    f"ఎత్తు **{sa['mean_altitude_km']} km** vs **{sb['mean_altitude_km']} km**, ఇంక్లినేషన్ **{sa['inclination_deg']}°** vs **{sb['inclination_deg']}°**."
+                )
+                return _finalize_response(
+                    req=req,
+                    reply=_localized_core(req.language, reply_en, reply_hi, reply_te),
+                    technical=t_cmp.uncertainty_note,
+                    confidence="Public GP orbital comparison (no live internal health or covariance)",
+                    tools=tools,
+                    blocks=blocks,
+                    commands=commands,
+                    actions=[
+                        AIActionCard(label=f"Focus {sa['name']}", action_type="show_on_globe", command=commands[0]),
+                        AIActionCard(label=f"Focus {sb['name']}", action_type="show_on_globe", command=AIClientCommand(command="focus_satellite", params={"norad_id": sb["norad_id"], "name": sb["name"]})),
+                    ],
+                    suggestions=["Are any objects approaching it?", "Return to whole Earth view"],
+                )
 
     # Security / anti-injection guardrail
     if _INJECTION_PATTERNS.search(msg):
@@ -344,31 +523,59 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
             report_payload={"kind": "avoidance", "title": "Degraded Tracking Robustness Comparison", "data": t_stale.payload},
         )
 
-    # 3. Highest predicted collision risk / conjunction / Demo 9 start
-    if any(k in low for k in ("highest", "collision risk", "conjunction", "approaching each other", "closest approach", "check collision", "risk")):
-        if sel and any(k in low for k in ("this", "its", "approaching it", "near it")):
-            t_alerts = tool_get_active_alerts(10)
-            tools.append(t_alerts)
+    # 3. Highest predicted collision risk / conjunction / satellite-specific approaching query
+    if any(k in low for k in ("highest", "collision risk", "conjunction", "approaching", "pass near", "coming close", "closest approach", "check collision", "risk")):
+        sat_specific = bool(
+            sel
+            and sel.norad_id
+            and (
+                any(k in low for k in ("this", "its", "approaching it", "near it", "close to it", "approaching"))
+                and "highest" not in low
+                and "each other" not in low
+            )
+        )
+        if sat_specific and sel and sel.norad_id:
             nid = sel.norad_id
-            hits = [e for e in t_alerts.payload.get("top_events", []) if e.get("a") == nid or e.get("b") == nid]
+            t_alerts = tool_get_active_alerts(
+                limit=10,
+                norad_id=nid,
+                reference_utc=ref_clock,
+                future_only=bool(ref_clock),
+            )
+            tools.append(t_alerts)
+            hits = t_alerts.payload.get("top_events", [])
+            exp_warn = (
+                f" **Note:** Cached SOCRATES snapshot is **{t_alerts.payload.get('snapshot_age_hours')} h old** (expired >48 h; refresh feed for live passes)."
+                if t_alerts.payload.get("snapshot_expired")
+                else ""
+            )
             if hits:
                 h = hits[0]
-                reply = (
-                    f"For **{sel.object_name}** (NORAD {nid}), the closest listed public SOCRATES encounter is with "
-                    f"**{h['nameB'] if h['a'] == nid else h['nameA']}** at `{h['utc']}` with predicted miss distance **{h['km']:.3f} km** "
-                    f"and relative speed **{h['speed']:.2f} km/s**. Because public SOCRATES elements lack covariance, **Pc is unavailable**."
+                other_name = h["nameB"] if h["a"] == nid else h["nameA"]
+                reply_en = (
+                    f"Filtered all **{t_alerts.payload['total_events']:,}** cached public SOCRATES events for **{sel.object_name}** (NORAD {nid}): "
+                    f"found **{t_alerts.payload['filtered_count']}** matching pass(es). Closest is with **{other_name}** at `{h['utc']}` "
+                    f"(miss distance **{h['km']:.3f} km**, relative speed **{h['speed']:.2f} km/s**). Because public SOCRATES elements lack covariance, **Pc is unavailable**.{exp_warn}"
                 )
+                reply_hi = f"नमस्ते! **{sel.object_name}** (NORAD {nid}) के लिए **{t_alerts.payload['filtered_count']}** नज़दीकी पास मिले। सबसे नज़दीकी: **{other_name}** (`{h['km']:.3f} km`, **Pc अनुपलब्ध**)।{exp_warn}"
+                reply_te = f"నమస్కారం! **{sel.object_name}** (NORAD {nid}) కోసం **{t_alerts.payload['filtered_count']}** సమీప పాసులు కనుగొనబడ్డాయి. అత్యంత సమీపం: **{other_name}** (`{h['km']:.3f} km`, **Pc అందుబాటులో లేదు**).{exp_warn}"
             else:
-                reply = (
-                    f"No public close-approach entry involving **{sel.object_name}** (NORAD {nid}) appears in the top cached SOCRATES subset. "
-                    "Remember that missing alerts do not certify absolute safety — run **Global Collision Screening** for a full-catalogue check."
+                reply_en = (
+                    f"Filtered all **{t_alerts.payload['total_events']:,}** cached public SOCRATES events for **{sel.object_name}** (NORAD {nid}): "
+                    f"no matching published close-approach entry appears. Missing public alerts never certify absolute safety — run **Global Collision Screening** for an all-pairs SGP4 scan.{exp_warn}"
                 )
+                reply_hi = f"नमस्ते! **{sel.object_name}** (NORAD {nid}) के लिए कैश्ड SOCRATES डेटा में कोई नज़दीकी पास नहीं मिला। **Global Collision Screening** चलाएँ।{exp_warn}"
+                reply_te = f"నమస్కారం! **{sel.object_name}** (NORAD {nid}) కోసం క్యాష్ చేసిన SOCRATES డేటాలో సమీప పాస్ కనిపించలేదు. **Global Collision Screening** నడపండి.{exp_warn}"
             commands.append(AIClientCommand(command="open_global_screening", label="Open Global Screening"))
             return _finalize_response(
                 req=req,
-                reply=reply,
-                technical="Checked cached CelesTrak SOCRATES snapshot; public feeds omit covariance & HBR so Pc stays unavailable.",
-                confidence="Medium (public snapshot coverage only)",
+                reply=_localized_core(req.language, reply_en, reply_hi, reply_te),
+                technical=(
+                    f"Scanned all {t_alerts.payload['total_events']:,} rows filtered to NORAD {nid}"
+                    f"{f' with future_only={bool(ref_clock)} ref={ref_clock}' if ref_clock else ''}. "
+                    "Public feeds omit covariance & HBR so Pc stays unavailable."
+                ),
+                confidence="Public snapshot coverage only (filtered full snapshot before ranking)",
                 tools=tools,
                 blocks=blocks,
                 commands=commands,
@@ -377,7 +584,7 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
             )
 
         t_sim = tool_get_collision_risk_and_simulation("nominal")
-        t_pub = tool_get_active_alerts(5)
+        t_pub = tool_get_active_alerts(5, reference_utc=ref_clock, future_only=False)
         tools.extend([t_sim, t_pub])
         top = t_sim.payload["top_alert"]
         inv = investigate_emergency(AIEmergencyInvestigationRequest(scenario_mode="collision_critical"))
@@ -418,16 +625,29 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
             AIActionCard(label="Generate Report", action_type="generate_report"),
         ])
         pub_top = (t_pub.payload.get("top_events") or [None])[0]
-        pub_note = (
-            f"For the **public catalogue**, the closest cached SOCRATES entry is `{pub_top['nameA']} / {pub_top['nameB']}` ({pub_top['km']:.3f} km, **Pc unavailable**). "
-            if pub_top
+        exp_flag = (
+            f" *(snapshot age: {t_pub.payload['snapshot_age_hours']} h — EXPIRED >48 h)*"
+            if t_pub.payload.get("snapshot_expired") and t_pub.payload.get("snapshot_age_hours") is not None
             else ""
         )
+        pub_note = (
+            f"1) **Closest Published Pass (SOCRATES):** `{pub_top['nameA']} / {pub_top['nameB']}` ({pub_top['km']:.3f} km at `{pub_top['utc']}`, **Pc unavailable**){exp_flag}. "
+            if pub_top
+            else "1) **Closest Published Pass (SOCRATES):** unavailable. "
+        )
+        scan_note = ""
+        if req.active_scan_summary:
+            sc = req.active_scan_summary
+            scan_note = (
+                f"Active scan context: {sc.get('valid_screened_objects', '?')} objects, "
+                f"{sc.get('candidate_encounters_count', 0)} event(s) below {sc.get('threshold_km', '?')} km. "
+            )
         reply = (
-            f"{pub_note}For the highest-ranked **covariance-supported** encounter (fictional simulation exercise), "
+            f"{pub_note}{scan_note}"
+            f"2) **Highest Modelled Risk (Fictional Simulation / Demo 9):** "
             f"**{top['primary_name']}** vs **{top['secondary_name']}** reaches **{top['min_separation_km']:.3f} km** "
             f"at `{top['tca_utc']}` with **{top['pc_label']}** (`{top['relative_speed_km_s']:.2f} km/s`). "
-            "I opened the Alerts & Investigation window with the 15-point evidence breakdown."
+            "I never substitute this fictional exercise as a live real-world threat. Opened the Alerts & Investigation window."
         )
         return _finalize_response(
             req=req,

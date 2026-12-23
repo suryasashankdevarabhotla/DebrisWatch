@@ -182,3 +182,59 @@ def test_ai_15_point_emergency_investigation_and_allowlist() -> None:
     r_rej = client.post("/api/v1/ai/execute-tool", json={"tool_name": "execShell", "arguments": {}})
     assert r_rej.status_code == 200
     assert r_rej.json()["execution_status"] == "rejected"
+
+
+def test_ai_approaching_it_compare_two_sats_and_custom_alert() -> None:
+    sel_iss = {"object_name": "ISS (ZARYA)", "norad_id": 25544, "altitude_km": 418.0}
+    # 1. "Are any objects approaching it?" MUST execute getActiveAlerts over full snapshot (never welcome fallback)
+    r_app = client.post(
+        "/api/v1/ai/chat",
+        json={"message": "Are any objects approaching it?", "selected_satellite": sel_iss},
+    )
+    assert r_app.status_code == 200
+    b_app = r_app.json()
+    assert any(t["tool_name"] == "getActiveAlerts" for t in b_app["tools_executed"])
+    assert "ISS (ZARYA)" in b_app["reply"]
+    assert "Hello, I'm" not in b_app["reply"]
+
+    # 2. "Compare ISS and Hubble" MUST compare BOTH 25544 and 20580 side by side
+    r_cmp = client.post("/api/v1/ai/chat", json={"message": "Compare ISS and Hubble"})
+    assert r_cmp.status_code == 200
+    b_cmp = r_cmp.json()
+    assert any(t["tool_name"] == "compareSatellites" for t in b_cmp["tools_executed"])
+    assert any(bl["kind"] == "comparison_table" for bl in b_cmp["blocks"])
+    assert "25544" in b_cmp["reply"] and "20580" in b_cmp["reply"]
+
+    # 3. Custom operator alert MUST NOT fall back to fictional battery exercise
+    r_cust = client.post(
+        "/api/v1/ai/investigate-emergency",
+        json={
+            "scenario_mode": "custom_alert",
+            "alert_payload": {
+                "health_alert_id": "op-42",
+                "satellite_name": "OPERATOR-SAT-9",
+                "norad_id": 43013,
+                "parameter_name": "Star Tracker Sync Offset",
+                "measured_value": 14.2,
+                "unit": "arcsec",
+                "permitted_max": 5.0,
+                "source": "Operator Test Feed",
+                "is_test_simulated": False,
+            },
+        },
+    )
+    assert r_cust.status_code == 200
+    bc = r_cust.json()
+    assert bc["satellite_name"] == "OPERATOR-SAT-9"
+    assert "Battery" not in bc["headline"]
+    assert "Cause under investigation" in bc["answers_15"][4]["a"]
+    assert bc["provenance"] == "operator_telemetry"
+
+    # 4. Multilingual Hindi & Telugu native intent matching
+    r_hi_pn = client.post("/api/v1/ai/chat", json={"message": "पॉइंट नीमो ले चलो", "language": "hi"})
+    assert r_hi_pn.status_code == 200
+    assert any(c["command"] == "fly_to_location" for c in r_hi_pn.json()["commands"])
+
+    r_te_pn = client.post("/api/v1/ai/chat", json={"message": "పాయింట్ నీమో చూపించు", "language": "te"})
+    assert r_te_pn.status_code == 200
+    assert any(c["command"] == "fly_to_location" for c in r_te_pn.json()["commands"])

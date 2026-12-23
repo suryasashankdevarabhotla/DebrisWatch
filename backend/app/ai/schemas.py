@@ -72,9 +72,12 @@ class AIChatRequest(BaseModel):
     language: SupportedLanguage = "en"
     selected_satellite: Optional[AISelectedSatelliteContext] = None
     active_alert: Optional[dict[str, Any]] = None
+    active_scan_summary: Optional[dict[str, Any]] = None
+    simulation_clock_utc: Optional[str] = None
     history: list[AIConversationTurn] = Field(default_factory=list)
     attachment: Optional[AIUploadedAttachment] = None
     use_external_llm: bool = True
+    external_upload_consent: bool = False
 
 
 class AIToolExecutionRecord(BaseModel):

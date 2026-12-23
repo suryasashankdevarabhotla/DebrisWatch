@@ -245,17 +245,48 @@ export async function importCcsdsOnlineOrOffline(rawText: string): Promise<CCSDS
   } catch {
     // local minimal KVN/JSON fallback cleanly
   }
-  // Minimal deterministic offline KVN parser
+  // Honest minimal offline KVN validator — never fabricates missing velocity/off-diagonal terms
   const kv: Record<string, string> = {};
+  const dups: string[] = [];
   for (const ln of rawText.split(/\r?\n/)) {
-    const m = ln.match(/^([A-Za-z0-9_]+)\s*=\s*(.+)$/);
-    if (m) kv[m[1].toUpperCase()] = m[2].trim();
+    const clean = ln.trim();
+    if (!clean || clean.startsWith("COMMENT")) continue;
+    const m = clean.match(/^([A-Za-z0-9_]+)\s*=\s*(.+)$/);
+    if (!m) continue;
+    const key = m[1].toUpperCase();
+    if (key in kv) dups.push(key);
+    kv[key] = m[2].replace(/\[[^\]]+\]/g, "").trim();
   }
+  if (dups.length > 0) {
+    return {
+      valid: false,
+      message_type: "CDM",
+      reference_frame: kv.REF_FRAME || null,
+      epoch_utc: kv.TCA || kv.EPOCH || null,
+      object_name: kv.OBJECT1_NAME || null,
+      object_id: kv.OBJECT1_DESIGNATOR || null,
+      uncertainty_label: "Uncertainty Unavailable",
+      has_full_6x6_covariance: false,
+      cov_6x6_rtn: null,
+      position_sigma_m: null,
+      velocity_sigma_m_s: null,
+      warnings: [],
+      errors: [`Duplicate KVN field(s) rejected: ${Array.from(new Set(dups)).join(", ")}.`],
+    };
+  }
+  const cdm21 = [
+    "CR_R", "CT_R", "CT_T", "CN_R", "CN_T", "CN_N",
+    "CRDOT_R", "CRDOT_T", "CRDOT_N", "CRDOT_RDOT",
+    "CTDOT_R", "CTDOT_T", "CTDOT_N", "CTDOT_RDOT", "CTDOT_TDOT",
+    "CNDOT_R", "CNDOT_T", "CNDOT_N", "CNDOT_RDOT", "CNDOT_TDOT", "CNDOT_NDOT",
+  ];
+  const present = cdm21.filter((k) => k in kv && Number.isFinite(Number(kv[k])));
+  const hasAll21 = present.length === 21;
   const cr = Number(kv.CR_R);
   const ct = Number(kv.CT_T);
   const cn = Number(kv.CN_N);
-  const hasCdm = Number.isFinite(cr) && cr > 0 && Number.isFinite(ct) && ct > 0 && Number.isFinite(cn) && cn > 0;
-  if (!hasCdm) {
+  const hasDiagPos = Number.isFinite(cr) && cr > 0 && Number.isFinite(ct) && ct > 0 && Number.isFinite(cn) && cn > 0;
+  if (!hasDiagPos || !kv.REF_FRAME || !(kv.TCA || kv.EPOCH)) {
     return {
       valid: false,
       message_type: "UNKNOWN",
@@ -269,33 +300,30 @@ export async function importCcsdsOnlineOrOffline(rawText: string): Promise<CCSDS
       position_sigma_m: null,
       velocity_sigma_m_s: null,
       warnings: [],
-      errors: ["Offline parser requires valid positive CDM RTN covariance terms (CR_R, CT_T, CN_N) or connect backend."],
+      errors: ["Offline parser requires REF_FRAME, UTC TCA/EPOCH, and valid positive CDM RTN covariance terms (connect backend for full OEM/OPM validation)."],
     };
   }
-  const crd = Math.max(1e-6, Number(kv.CRDOT_RDOT) || 0.04);
-  const ctd = Math.max(1e-6, Number(kv.CTDOT_TDOT) || 0.09);
-  const cnd = Math.max(1e-6, Number(kv.CNDOT_NDOT) || 0.025);
-  const cov = [
-    [cr * 1e-6, 0, 0, 0, 0, 0],
-    [0, ct * 1e-6, 0, 0, 0, 0],
-    [0, 0, cn * 1e-6, 0, 0, 0],
-    [0, 0, 0, crd * 1e-6, 0, 0],
-    [0, 0, 0, 0, ctd * 1e-6, 0],
-    [0, 0, 0, 0, 0, cnd * 1e-6],
-  ];
+  const crd = Number(kv.CRDOT_RDOT);
+  const ctd = Number(kv.CTDOT_TDOT);
+  const cnd = Number(kv.CNDOT_NDOT);
+  const hasVelDiag = Number.isFinite(crd) && crd > 0 && Number.isFinite(ctd) && ctd > 0 && Number.isFinite(cnd) && cnd > 0;
   return {
     valid: true,
     message_type: "CDM",
-    reference_frame: kv.REF_FRAME || "RTN",
-    epoch_utc: kv.TCA || kv.EPOCH || "2026-12-11T08:15:30Z",
-    object_name: kv.OBJECT1_NAME || "IMPORTED-SAT",
-    object_id: kv.OBJECT1_DESIGNATOR || "2026-000A",
-    uncertainty_label: "Measured Uncertainty",
-    has_full_6x6_covariance: true,
-    cov_6x6_rtn: cov,
+    reference_frame: kv.REF_FRAME,
+    epoch_utc: kv.TCA || kv.EPOCH,
+    object_name: kv.OBJECT1_NAME || null,
+    object_id: kv.OBJECT1_DESIGNATOR || null,
+    uncertainty_label: hasAll21 ? "Estimated Uncertainty" : "Uncertainty Unavailable",
+    has_full_6x6_covariance: hasAll21,
+    cov_6x6_rtn: null,
     position_sigma_m: [Math.sqrt(cr), Math.sqrt(ct), Math.sqrt(cn)],
-    velocity_sigma_m_s: [Math.sqrt(crd), Math.sqrt(ctd), Math.sqrt(cnd)],
-    warnings: ["Parsed in offline worker fallback mode."],
+    velocity_sigma_m_s: hasVelDiag ? [Math.sqrt(crd), Math.sqrt(ctd), Math.sqrt(cnd)] : null,
+    warnings: [
+      hasAll21
+        ? "All 21 terms present in offline fallback; connect backend for PSD eigenvalue verification."
+        : `Only ${present.length}/21 covariance terms supplied; missing off-diagonal/velocity entries are NOT fabricated as zeros.`,
+    ],
     errors: [],
   };
 }
@@ -316,11 +344,29 @@ export async function runGlobalScreeningHybrid(opts: {
   windowMinutes: number;
   thresholdKm: number;
   maxObjects?: number;
+  startUtc?: string;
+  snapshotId?: string;
   customTleText?: string;
   preferWorker?: boolean;
   onProgress?: (pct: number, stage: string) => void;
 }): Promise<WorkerScreeningReport> {
-  if (!opts.preferWorker && navigator.onLine && !opts.customTleText && (opts.maxObjects ?? 15774) <= 4000) {
+  // Derive one shared UTC start & snapshot ID for backend, worker, and exported reports
+  let derivedStartUtc = opts.startUtc;
+  if (!derivedStartUtc && opts.rows.length > 0) {
+    let newest = -Infinity;
+    for (const r of opts.rows) {
+      const ms = Date.parse(r.EPOCH?.endsWith("Z") ? r.EPOCH : `${r.EPOCH}Z`);
+      if (Number.isFinite(ms) && ms > newest) newest = ms;
+    }
+    if (Number.isFinite(newest)) derivedStartUtc = new Date(newest).toISOString();
+  }
+  const snapshotId =
+    opts.snapshotId ||
+    (derivedStartUtc
+      ? `world-catalog-${derivedStartUtc.slice(0, 19).replace(/[:]/g, "")}Z`
+      : "world-catalog-snapshot");
+
+  if (!opts.preferWorker && navigator.onLine && !opts.customTleText && (opts.maxObjects ?? opts.rows.length) <= 4000) {
     try {
       opts.onProgress?.(25, "Running backend vectorized SGP4 spatial screening...");
       const res = await fetch("/api/v1/screening/global", {
@@ -331,6 +377,8 @@ export async function runGlobalScreeningHybrid(opts: {
           threshold_km: opts.thresholdKm,
           max_objects: opts.maxObjects ?? null,
           catalog_source: "world_full",
+          start_utc: derivedStartUtc ?? null,
+          snapshot_id: snapshotId,
         }),
       });
       if (res.ok) {
@@ -359,6 +407,10 @@ export async function runGlobalScreeningHybrid(opts: {
         w.terminate();
         if (activeWorker === w) activeWorker = null;
         resolve(msg.report as WorkerScreeningReport);
+      } else if (msg?.type === "error" && msg.runId === myRun) {
+        w.terminate();
+        if (activeWorker === w) activeWorker = null;
+        reject(new Error(msg.error || "Background screening worker failed."));
       }
     };
     w.onerror = () => {
@@ -374,6 +426,9 @@ export async function runGlobalScreeningHybrid(opts: {
       windowMinutes: opts.windowMinutes,
       thresholdKm: opts.thresholdKm,
       maxObjects: opts.maxObjects,
+      startUtc: derivedStartUtc,
+      snapshotId,
+      maxResults: null,
     });
   });
 }

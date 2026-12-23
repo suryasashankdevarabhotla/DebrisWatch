@@ -498,6 +498,7 @@ def get_master_demo_bundle() -> dict[str, Any]:
     sample_cdm_kvn = "\n".join([
         "CCSDS_CDM_VERS = 1.0",
         "CREATION_DATE = 2026-12-11T05:00:00Z",
+        "ORIGINATOR = DEBRISWATCH-TRAINING-SIM",
         "TCA = 2026-12-11T08:15:30Z",
         "MISS_DISTANCE = 420.0",
         "OBJECT1_NAME = SENTINEL-EDU-1",

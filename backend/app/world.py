@@ -18,6 +18,11 @@ URLS = {
     "catalog": "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=json",
     "events": "https://celestrak.org/SOCRATES/sort-minRange.csv",
 }
+DEBRIS_GROUP_URLS = {
+    "cosmos-2251-debris": "https://celestrak.org/NORAD/elements/gp.php?GROUP=cosmos-2251-debris&FORMAT=json",
+    "fengyun-1c-debris": "https://celestrak.org/NORAD/elements/gp.php?GROUP=fengyun-1c-debris&FORMAT=json",
+    "iridium-33-debris": "https://celestrak.org/NORAD/elements/gp.php?GROUP=iridium-33-debris&FORMAT=json",
+}
 KEYS = ("OBJECT_NAME OBJECT_ID EPOCH NORAD_CAT_ID MEAN_MOTION ECCENTRICITY INCLINATION "
         "RA_OF_ASC_NODE ARG_OF_PERICENTER MEAN_ANOMALY MEAN_MOTION_DOT MEAN_MOTION_DDOT BSTAR").split()
 lock = Lock()
@@ -26,13 +31,41 @@ cache = {}
 
 
 def catalog_rows(records):
+    """Deduplicate by NORAD_CAT_ID keeping the LATEST valid EPOCH."""
     result = {}
     for row in records:
         if all(k in row for k in KEYS):
-            result[int(row["NORAD_CAT_ID"])] = {k: row[k] for k in KEYS}
+            nid = int(row["NORAD_CAT_ID"])
+            ep = str(row.get("EPOCH") or "")
+            prev = result.get(nid)
+            if prev is None or ep > str(prev.get("EPOCH") or ""):
+                kept = {k: row[k] for k in KEYS}
+                if "OBJECT_TYPE" in row:
+                    kept["OBJECT_TYPE"] = row["OBJECT_TYPE"]
+                if "SOURCE_GROUP" in row:
+                    kept["SOURCE_GROUP"] = row["SOURCE_GROUP"]
+                result[nid] = kept
     if not result:
         raise ValueError("Empty catalogue")
     return list(result.values())
+
+
+def fetch_debris_groups():
+    """Fetch the three primary CelesTrak fragmentation debris groups cleanly (returns counts & failures)."""
+    combined = []
+    status = {}
+    for grp, url in DEBRIS_GROUP_URLS.items():
+        try:
+            with urlopen(Request(url, headers={"User-Agent": "DebrisWatch/1.1 public orbital education"}), timeout=25) as response:
+                rows = json.loads(response.read().decode("utf-8-sig"))
+                for r in rows:
+                    r.setdefault("OBJECT_TYPE", "DEBRIS")
+                    r["SOURCE_GROUP"] = grp
+                combined.extend(rows)
+                status[grp] = {"ok": True, "count": len(rows), "source": url}
+        except (OSError, ValueError, KeyError) as exc:
+            status[grp] = {"ok": False, "count": 0, "error": str(exc), "source": url}
+    return combined, status
 
 
 def encounter_rows(raw):
@@ -117,3 +150,27 @@ def health_reports():
         elif item.parameters:
             monitoring.append(item.model_dump(mode="json"))
     return JSONResponse({"connected": True, "reports": warnings, "monitoring": monitoring}, headers=headers)
+
+
+@router.get("/api/v1/world/debris-groups")
+def world_debris_groups():
+    """Fetch CelesTrak fragmentation debris groups (cosmos-2251, fengyun-1c, iridium-33) without fabricating rows."""
+    rows, status = fetch_debris_groups()
+    deduped = catalog_rows(rows) if rows else []
+    ok_count = sum(1 for v in status.values() if v["ok"])
+    return JSONResponse(
+        {
+            "captured": datetime.now(timezone.utc).isoformat(),
+            "groups_status": status,
+            "groups_succeeded": ok_count,
+            "groups_total": len(DEBRIS_GROUP_URLS),
+            "count": len(deduped),
+            "rows": deduped,
+            "note": (
+                "Fetched live CelesTrak fragmentation debris groups (latest epoch kept per NORAD ID)."
+                if ok_count == len(DEBRIS_GROUP_URLS)
+                else "Partial or offline debris-group fetch; missing groups are NOT synthesized."
+            ),
+        },
+        headers={"Cache-Control": "no-store"},
+    )

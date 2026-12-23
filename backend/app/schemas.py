@@ -175,6 +175,11 @@ class AvoidanceAnalysis(BaseModel):
     options: list[ManeuverOption] = Field(default_factory=list)
     verification_included_objects: int = 0
     verification_excluded_reasons: list[str] = Field(default_factory=list)
+    verification_coverage: Literal["scenario-only", "partial", "complete"] = "scenario-only"
+    verification_window_utc: Optional[str] = None
+    catalogue_secondary_checked: int = 0
+    catalogue_secondary_excluded: int = 0
+    residual_risk_note: Optional[str] = None
 
 
 class VariantComparisonRow(BaseModel):

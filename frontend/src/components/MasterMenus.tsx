@@ -153,15 +153,18 @@ export function GlobalScreeningPanel({
 }) {
   const [windowMin, setWindowMin] = useState<number>(report?.window_minutes ?? 60);
   const [thresholdKm, setThresholdKm] = useState<number>(report?.threshold_km ?? 10);
-  const [maxObjs, setMaxObjs] = useState<number>(1200);
+  const [maxObjs, setMaxObjs] = useState<number>(1500);
+  const [page, setPage] = useState<number>(0);
   const [busy, setBusy] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
   const [stage, setStage] = useState("Ready");
   const [err, setErr] = useState<string | null>(null);
+  const pageSize = 25;
 
   async function runScan() {
     setBusy(true);
     setErr(null);
+    setPage(0);
     setProgressPct(5);
     setStage("Initializing full-catalogue spatial index...");
     try {
@@ -169,7 +172,7 @@ export function GlobalScreeningPanel({
         rows: catalogRows,
         windowMinutes: windowMin,
         thresholdKm,
-        maxObjects: maxObjs,
+        maxObjects: maxObjs === 0 ? undefined : maxObjs,
         preferWorker: !navigator.onLine,
         onProgress: (p, s) => {
           setProgressPct(p);
@@ -186,10 +189,21 @@ export function GlobalScreeningPanel({
     }
   }
 
+  const totalPages = report ? Math.max(1, Math.ceil(report.encounters.length / pageSize)) : 1;
+  const pageRows = report ? report.encounters.slice(page * pageSize, (page + 1) * pageSize) : [];
+  const modeBadge =
+    report?.scan_mode_label === "full_catalogue"
+      ? "FULL CATALOGUE"
+      : report?.scan_mode_label === "cached_subset"
+        ? "SUBSET / CACHED DEMO"
+        : report?.valid_screened_objects === 500
+          ? "CACHED 500-OBJ DEMO"
+          : "SCREENING REPORT";
+
   return (
     <div className="dw-subpanel">
       <p className="dw-note">
-        Screens loaded active objects independently of visual category/camera filters using orbital shell pruning + 3D voxel hashing. Public GP/TLE runs mark collision probability as <strong>Pc unavailable</strong>.
+        Screens loaded objects independently of visual category/camera filters using orbital shell pruning + conservative 3D voxel hashing + multi-interval refinement. Public GP/TLE runs mark collision probability as <strong>Pc unavailable</strong>.
       </p>
       <div className="dw-row">
         <label>
@@ -211,10 +225,10 @@ export function GlobalScreeningPanel({
         <label>
           Objects
           <select value={maxObjs} onChange={(e) => setMaxObjs(Number(e.target.value))}>
-            <option value={500}>500 (Fast)</option>
-            <option value={1500}>1,500</option>
-            <option value={4000}>4,000</option>
-            <option value={20000}>Full Catalogue ({catalogRows.length.toLocaleString()})</option>
+            <option value={500}>500 (Fast Subset)</option>
+            <option value={1500}>1,500 (Subset)</option>
+            <option value={4000}>4,000 (Extended Subset)</option>
+            <option value={0}>Full Catalogue ({catalogRows.length.toLocaleString()})</option>
           </select>
         </label>
       </div>
@@ -234,15 +248,27 @@ export function GlobalScreeningPanel({
 
       {report && (
         <div className="dw-card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+            <span style={{ fontSize: 10, padding: "2px 6px", borderRadius: 4, background: report.scan_mode_label === "full_catalogue" ? "rgba(34,197,94,0.18)" : "rgba(251,191,36,0.18)", color: report.scan_mode_label === "full_catalogue" ? "#86efac" : "#fde68a" }}>
+              {modeBadge}
+            </span>
+            <small>{report.snapshot_id || "snapshot"} · start {(report.start_utc || report.screened_at_utc).slice(0, 19)}Z</small>
+          </div>
           <div className="dw-metrics">
             <span><strong>{report.valid_screened_objects.toLocaleString()}</strong> / {report.total_loaded_objects.toLocaleString()} Valid</span>
             <span><strong>{report.covered_pairs.toLocaleString()}</strong> Pairs ({report.screening_coverage_pct}%)</span>
-            <span><strong>{report.candidate_encounters_count}</strong> Encounters</span>
+            <span><strong>{report.candidate_intervals_count ?? report.spatial_hash_candidates}</strong> Intervals · <strong>{report.candidate_encounters_count}</strong> Events</span>
             <span><strong>{report.processing_ms} ms</strong> ({report.excluded_count} excl, {report.duplicates_removed} dups)</span>
           </div>
-          <small>{report.window_validity_note}</small>
+          {report.element_age_hours_median !== undefined && report.element_age_hours_median !== null && (
+            <small style={{ display: "block", color: "#9ec5e6" }}>Median element age: {report.element_age_hours_median} h · Coarse step: {report.coarse_step_s ?? 30} s</small>
+          )}
+          {report.incomplete_reason && (
+            <small style={{ display: "block", color: "#fbbf24" }}>{report.incomplete_reason}</small>
+          )}
+          <small>{report.window_validity_note} {report.coverage_note || "Pair coverage alone does not establish covariance-validated collision probability."}</small>
           <div className="dw-scroll-list">
-            {report.encounters.slice(0, 18).map((enc) => (
+            {pageRows.map((enc) => (
               <button key={enc.event_id} className="dw-list-btn" onClick={() => onFocusNorad(enc.norad_a)}>
                 <span>
                   <strong>{enc.name_a} / {enc.name_b}</strong>
@@ -255,6 +281,13 @@ export function GlobalScreeningPanel({
             ))}
             {report.encounters.length === 0 && <small>No approaches found below {report.threshold_km} km.</small>}
           </div>
+          {report.encounters.length > pageSize && (
+            <div className="dw-btn-row" style={{ alignItems: "center", justifyContent: "space-between", fontSize: 11 }}>
+              <button disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>Prev</button>
+              <span>Page {page + 1} / {totalPages} ({report.encounters.length} rows)</span>
+              <button disabled={page + 1 >= totalPages} onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}>Next</button>
+            </div>
+          )}
           <div className="dw-btn-row">
             {(["pdf", "csv", "json"] as ExportFormat[]).map((f) => (
               <button

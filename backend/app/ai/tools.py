@@ -104,7 +104,13 @@ def tool_search_satellite(query: str, limit: int = 8) -> AIToolExecutionRecord:
     )
 
 
-def tool_get_active_alerts(limit: int = 8) -> AIToolExecutionRecord:
+def tool_get_active_alerts(
+    limit: int = 8,
+    norad_id: int | None = None,
+    reference_utc: str | None = None,
+    future_only: bool = False,
+) -> AIToolExecutionRecord:
+    """Filter ALL cached SOCRATES events by object & time BEFORE ranking/limiting (never scans only top 10)."""
     if not _WORLD_EVENTS_PATH.exists():
         return AIToolExecutionRecord(
             tool_name="getActiveAlerts",
@@ -115,20 +121,126 @@ def tool_get_active_alerts(limit: int = 8) -> AIToolExecutionRecord:
             summary="Published close-approach snapshot file is missing.",
         )
     data = json.loads(_WORLD_EVENTS_PATH.read_text(encoding="utf-8"))
+    captured_raw = str(data.get("captured") or "")
     rows = data.get("rows") or []
-    sorted_rows = sorted(rows, key=lambda e: (float(e.get("km", 999)), str(e.get("utc", ""))))[:limit]
+
+    # Determine reference clock & snapshot staleness honestly
+    try:
+        ref_dt = (
+            datetime.fromisoformat(reference_utc.replace("Z", "+00:00")).astimezone(timezone.utc)
+            if reference_utc
+            else datetime.now(timezone.utc)
+        )
+    except ValueError:
+        ref_dt = datetime.now(timezone.utc)
+
+    snapshot_expired = False
+    snapshot_age_hours: float | None = None
+    if captured_raw:
+        try:
+            cap_dt = datetime.fromisoformat(captured_raw.replace("Z", "+00:00")).astimezone(timezone.utc)
+            snapshot_age_hours = round((ref_dt - cap_dt).total_seconds() / 3600.0, 1)
+            snapshot_expired = snapshot_age_hours > 48.0
+        except ValueError:
+            pass
+
+    filtered = []
+    for e in rows:
+        if norad_id is not None and e.get("a") != norad_id and e.get("b") != norad_id:
+            continue
+        if future_only:
+            utc_s = str(e.get("utc") or "")
+            try:
+                ev_dt = datetime.fromisoformat(utc_s.replace("Z", "+00:00")).astimezone(timezone.utc)
+                if ev_dt < ref_dt:
+                    continue
+            except ValueError:
+                pass
+        filtered.append(e)
+
+    sorted_rows = sorted(filtered, key=lambda e: (float(e.get("km", 999)), str(e.get("utc", ""))))[: max(1, min(limit, 50))]
+    exp_note = (
+        f" Note: cached SOCRATES snapshot is {snapshot_age_hours} h old (EXPIRED >48 h; refresh feed for current events)."
+        if snapshot_expired and snapshot_age_hours is not None
+        else ""
+    )
+    if norad_id is not None:
+        summary = (
+            f"Filtered all {len(rows):,} public conjunction events for NORAD {norad_id}: found {len(filtered)} matching pass(es)."
+            + (f" Closest match: {sorted_rows[0]['km']:.3f} km at {sorted_rows[0]['utc']}." if sorted_rows else "")
+            + exp_note
+        )
+    else:
+        summary = (
+            f"Loaded {len(rows):,} public conjunction events ({len(filtered):,} after filter); "
+            f"closest listed pass is {sorted_rows[0]['km']:.3f} km ({sorted_rows[0]['nameA']} / {sorted_rows[0]['nameB']}).{exp_note}"
+            if sorted_rows
+            else f"No matching public conjunction events found among {len(rows):,} rows.{exp_note}"
+        )
     return AIToolExecutionRecord(
         tool_name="getActiveAlerts",
         execution_status="ok",
         data_provenance="public_catalog",
-        source=f"CelesTrak SOCRATES Snapshot ({str(data.get('captured', ''))[:19]}Z)",
+        source=f"CelesTrak SOCRATES Snapshot ({captured_raw[:19]}Z)",
         timestamp_utc=_now_utc(),
         units="km, km/s",
-        uncertainty_note="Public SOCRATES feed lacks covariance & hard-body radius; collision probability (Pc) is UNAVAILABLE.",
-        summary=f"Loaded {len(rows):,} public conjunction events; closest listed pass is {sorted_rows[0]['km']:.3f} km ({sorted_rows[0]['nameA']} / {sorted_rows[0]['nameB']})."
-        if sorted_rows
-        else "No public conjunction events loaded.",
-        payload={"captured": data.get("captured"), "total_events": len(rows), "top_events": sorted_rows},
+        uncertainty_note="Public SOCRATES feed lacks covariance & hard-body radius; collision probability (Pc) is UNAVAILABLE." + exp_note,
+        summary=summary,
+        payload={
+            "captured": captured_raw,
+            "snapshot_age_hours": snapshot_age_hours,
+            "snapshot_expired": snapshot_expired,
+            "total_events": len(rows),
+            "filtered_count": len(filtered),
+            "norad_filter": norad_id,
+            "top_events": sorted_rows,
+        },
+    )
+
+
+def tool_compare_satellites(query_a: str, query_b: str) -> AIToolExecutionRecord:
+    """Compare two catalogue satellites side by side using real OMM parameters."""
+    ra = tool_search_satellite(query_a, limit=3)
+    rb = tool_search_satellite(query_b, limit=3)
+    ma = (ra.payload.get("matches") or [None])[0]
+    mb = (rb.payload.get("matches") or [None])[0]
+    if not ma or not mb:
+        missing = []
+        if not ma:
+            missing.append(query_a)
+        if not mb:
+            missing.append(query_b)
+        return AIToolExecutionRecord(
+            tool_name="compareSatellites",
+            execution_status="unavailable",
+            data_provenance="public_catalog",
+            source=ra.source,
+            timestamp_utc=_now_utc(),
+            summary=f"Could not find catalogue match for: {', '.join(missing)}.",
+            payload={"query_a": query_a, "query_b": query_b, "sat_a": ma, "sat_b": mb},
+        )
+    alt_diff = round(float(ma["mean_altitude_km"]) - float(mb["mean_altitude_km"]), 1)
+    inc_diff = round(float(ma["inclination_deg"]) - float(mb["inclination_deg"]), 2)
+    per_diff = round(float(ma["period_min"]) - float(mb["period_min"]), 1)
+    return AIToolExecutionRecord(
+        tool_name="compareSatellites",
+        execution_status="ok",
+        data_provenance="public_catalog",
+        source=ra.source,
+        timestamp_utc=_now_utc(),
+        units="km, deg, min",
+        uncertainty_note="Public GP mean elements omit internal health, covariance, and operator mission status.",
+        summary=(
+            f"Compared {ma['name']} (NORAD {ma['norad_id']}) vs {mb['name']} (NORAD {mb['norad_id']}): "
+            f"altitude Δ={alt_diff:+.1f} km, inclination Δ={inc_diff:+.2f}°, period Δ={per_diff:+.1f} min."
+        ),
+        payload={
+            "sat_a": ma,
+            "sat_b": mb,
+            "delta_altitude_km": alt_diff,
+            "delta_inclination_deg": inc_diff,
+            "delta_period_min": per_diff,
+        },
     )
 
 
@@ -221,6 +333,7 @@ def tool_get_collision_risk_and_simulation(variant: str = "nominal") -> AIToolEx
 def tool_get_uncertainty_6x6() -> AIToolExecutionRecord:
     sample_cdm = "\n".join([
         "CCSDS_CDM_VERS = 1.0",
+        "ORIGINATOR = DEBRISWATCH-TRAINING-SIM",
         "TCA = 2026-12-11T08:15:30Z",
         "OBJECT1_NAME = SENTINEL-EDU-1",
         "OBJECT1_DESIGNATOR = 2024-042A",
@@ -231,8 +344,20 @@ def tool_get_uncertainty_6x6() -> AIToolExecutionRecord:
         "CN_R = 240.0",
         "CN_T = 610.0",
         "CN_N = 8100.0",
+        "CRDOT_R = 0.42",
+        "CRDOT_T = -1.15",
+        "CRDOT_N = 0.05",
         "CRDOT_RDOT = 0.04",
+        "CTDOT_R = -0.35",
+        "CTDOT_T = 0.92",
+        "CTDOT_N = -0.02",
+        "CTDOT_RDOT = -0.008",
         "CTDOT_TDOT = 0.09",
+        "CNDOT_R = 0.04",
+        "CNDOT_T = -0.03",
+        "CNDOT_N = 0.11",
+        "CNDOT_RDOT = 0.001",
+        "CNDOT_TDOT = -0.002",
         "CNDOT_NDOT = 0.025",
     ])
     parsed = parse_ccsds_or_covariance(sample_cdm)
@@ -355,6 +480,68 @@ def tool_get_satellite_health_demo(mode: str = "battery_thermal", sat_name: str 
 def investigate_emergency(req: AIEmergencyInvestigationRequest) -> AIEmergencyInvestigationResponse:
     """Produce structured 15-question emergency investigation grounded in real engine calculations."""
     now_iso = _now_utc()
+    if req.scenario_mode == "custom_alert" and req.alert_payload:
+        ap = req.alert_payload
+        sat_name = str(ap.get("satellite_name") or req.satellite_name or "Unknown Object")
+        norad = ap.get("norad_id", req.norad_id)
+        issue = str(ap.get("problem") or ap.get("issue") or ap.get("parameter_name") or "Operator-reported telemetry alert")
+        measured = ap.get("measured_value", "Unavailable")
+        unit = str(ap.get("unit") or "")
+        p_min = ap.get("permitted_min")
+        p_max = ap.get("permitted_max")
+        expected_str = f"[{p_min}, {p_max}] {unit}".strip() if (p_min is not None or p_max is not None) else "Not supplied"
+        obs_utc = str(ap.get("observation_utc") or ap.get("utc") or now_iso)
+        src = str(ap.get("source") or "Operator Telemetry Report")
+        op_cause = ap.get("operator_cause")
+        is_sim = bool(ap.get("is_test_simulated", False))
+        dmg_status = str(ap.get("damage_status") or "Actual damage unknown (no confirmed damage report)")
+        alert_id = str(ap.get("health_alert_id") or ap.get("alert_id") or f"custom-{now_iso}")
+        return AIEmergencyInvestigationResponse(
+            investigation_id=f"inv-op-{alert_id}",
+            is_simulation=is_sim,
+            severity="PURPLE" if is_sim else "ORANGE",
+            severity_label=(
+                "PURPLE · Simulated Operator Test Report"
+                if is_sim
+                else "ORANGE · Operator-Reported Telemetry Alert"
+            ),
+            satellite_name=sat_name,
+            norad_id=int(norad) if isinstance(norad, (int, float)) else None,
+            emergency_type=issue,
+            timestamp_utc=obs_utc,
+            headline=f"{sat_name}: {issue} (observed {measured} {unit} vs expected {expected_str}).",
+            answers_15=[
+                {"q": "1. What happened?", "a": issue},
+                {"q": "2. When did it happen?", "a": f"Observed at {obs_utc}."},
+                {"q": "3. How was it detected?", "a": f"Reported directly via {src} (never substituted with a fictional battery exercise)."},
+                {"q": "4. What parameters caused the alert?", "a": f"{ap.get('parameter_name', issue)}: {measured} {unit} (expected {expected_str})."},
+                {"q": "5. Possible root causes?", "a": str(op_cause) if op_cause else "Cause under investigation (not supplied by operator)."},
+                {"q": "6. Affected systems?", "a": str(ap.get("subsystem") or ap.get("parameter_name") or "Specified in operator report only.")},
+                {"q": "7. What could happen next?", "a": "Requires operator assessment; DebrisWatch does not extrapolate undocumented subsystem faults."},
+                {"q": "8. Confirmed damage?", "a": dmg_status},
+                {"q": "9. Possible damage?", "a": "Unknown without subsystem engineering telemetry."},
+                {"q": "10. Estimated financial impact?", "a": "No confirmed cost — use the explicit INR assumption calculator only when supplying values."},
+                {"q": "11. Recovery options?", "a": "Operator-managed procedure required; no automated command link exists."},
+                {"q": "12. Time remaining?", "a": f"Expires at {ap.get('expires_utc', 'unspecified UTC')}."},
+                {"q": "13. Best simulated option?", "a": "Not applicable — no validated physical model exists for this custom operator alert."},
+                {"q": "14. Prediction reliability?", "a": f"Source provenance: {'simulated test record' if is_sim else 'operator-supplied report'}."},
+                {"q": "15. Missing information?", "a": "Verified root cause, subsystem history, confirmed damage, and post-mitigation telemetry."},
+            ],
+            affected_parameters=[
+                {
+                    "parameter": str(ap.get("parameter_name") or issue),
+                    "expected": expected_str,
+                    "observed": f"{measured} {unit}".strip(),
+                    "status": "REPORTED",
+                }
+            ],
+            recovery_comparison=[],
+            recommended_option=None,
+            remaining_uncertainty="Operator report evidence only; DebrisWatch preserves missing cause/damage/cost fields as unknown.",
+            sources=[src],
+            provenance="simulated" if is_sim else "operator_telemetry",
+        )
+
     if req.scenario_mode == "battery_thermal":
         rec = tool_get_satellite_health_demo("battery_thermal", req.satellite_name or "DW-SIM-SAT-07 (Exercise)")
         p = rec.payload
@@ -454,8 +641,16 @@ def execute_named_tool(tool_name: str, arguments: dict[str, Any]) -> AIToolExecu
     name = tool_name.strip()
     if name == "searchSatellite":
         return tool_search_satellite(str(arguments.get("query", "")), int(arguments.get("limit", 8)))
+    if name == "compareSatellites":
+        return tool_compare_satellites(str(arguments.get("query_a", "")), str(arguments.get("query_b", "")))
     if name == "getActiveAlerts":
-        return tool_get_active_alerts(int(arguments.get("limit", 8)))
+        nid_arg = arguments.get("norad_id")
+        return tool_get_active_alerts(
+            int(arguments.get("limit", 8)),
+            norad_id=int(nid_arg) if nid_arg is not None else None,
+            reference_utc=arguments.get("reference_utc"),
+            future_only=bool(arguments.get("future_only", False)),
+        )
     if name == "runCatalogueScreening":
         return tool_run_catalogue_screening(
             int(arguments.get("window_minutes", 60)),

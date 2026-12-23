@@ -28,11 +28,14 @@ WindowMinutes = Literal[15, 30, 60, 180, 360, 720, 1440]
 
 
 class GlobalScreeningRequest(BaseModel):
-    window_minutes: int = Field(default=60, ge=15, le=1440)
+    window_minutes: int = Field(default=60, ge=1, le=1440)
     threshold_km: float = Field(default=5.0, gt=0.1, le=200.0)
     custom_tles_text: Optional[str] = None
-    max_objects: Optional[int] = Field(default=None, ge=2, le=20000)
+    max_objects: Optional[int] = Field(default=None, ge=2, le=50000)
     catalog_source: Literal["world_full", "public_snapshot"] = "world_full"
+    start_utc: Optional[str] = None
+    snapshot_id: Optional[str] = None
+    max_results: Optional[int] = Field(default=None, ge=1, le=10000)
 
 
 class ExcludedObjectRecord(BaseModel):
@@ -61,22 +64,39 @@ class GlobalCandidateEncounter(BaseModel):
 
 class GlobalScreeningReport(BaseModel):
     screened_at_utc: str
+    start_utc: str = ""
+    snapshot_id: str = "world-catalog-snapshot"
+    element_age_hours_median: Optional[float] = None
+    scan_mode_label: str = "full_catalogue"
     window_minutes: int
     threshold_km: float
+    coarse_step_s: float = 30.0
     window_validity_note: str
+    coverage_note: str = (
+        "Pair coverage reports valid unique pairs evaluated under conservative shell/voxel bounds; "
+        "it does not certify event detection beyond SGP4 accuracy or replace covariance-based Pc."
+    )
     total_loaded_objects: int
     valid_screened_objects: int
     excluded_count: int
+    excluded_due_to_limit: int = 0
     excluded_objects_sample: list[ExcludedObjectRecord] = Field(default_factory=list)
     duplicates_removed: int
     total_possible_pairs: int
     covered_pairs: int
     shell_pruned_pairs: int
     spatial_hash_candidates: int
+    candidate_intervals_count: int = 0
     candidate_encounters_count: int
+    encounters_returned: int = 0
+    truncated: bool = False
+    incomplete_reason: Optional[str] = None
     processing_ms: float
     screening_coverage_pct: float
-    method: str = "Perigee/Apogee Orbital Shell Filter + 3D Spatial Voxel Hash + Brent/Quadratic TCA Refinement"
+    method: str = (
+        "Perigee/Apogee Orbital Shell Filter + Conservative 3D Spatial Voxel Hash "
+        "+ All-Interval Multi-Pass Sub-Scan & Brent TCA Refinement"
+    )
     encounters: list[GlobalCandidateEncounter] = Field(default_factory=list)
 
 
@@ -151,31 +171,66 @@ def _load_base_catalog_cached(
     else:
         captured_str, rows = _load_world_omm_records()
         ref_dt = datetime.fromisoformat(captured_str.replace("Z", "+00:00")).astimezone(timezone.utc)
+        by_norad: dict[int, dict[str, Any]] = {}
         for r in rows:
             try:
                 nid = int(r["NORAD_CAT_ID"])
             except Exception:
                 excluded.append(ExcludedObjectRecord(object_id="UNKNOWN", name=str(r.get("OBJECT_NAME", "?")), reason="Missing NORAD_CAT_ID"))
                 continue
-            if nid in seen_norad:
-                dups += 1
-                continue
-            seen_norad.add(nid)
             try:
                 sat, ep_dt, rp, ra = _omm_to_satrec(r)
-                items.append({
-                    "norad": nid,
-                    "name": str(r.get("OBJECT_NAME") or f"NORAD {nid}"),
-                    "type": str(r.get("OBJECT_TYPE") or "UNKNOWN"),
-                    "sat": sat,
-                    "rp": rp,
-                    "ra": ra,
-                    "epoch": ep_dt,
-                })
             except Exception as exc:
                 excluded.append(ExcludedObjectRecord(object_id=str(nid), name=str(r.get("OBJECT_NAME", nid)), reason=str(exc)))
+                continue
+            prev = by_norad.get(nid)
+            if prev is not None:
+                dups += 1
+                # Keep the latest valid epoch per NORAD ID
+                if ep_dt <= prev["epoch"]:
+                    continue
+            by_norad[nid] = {
+                "norad": nid,
+                "name": str(r.get("OBJECT_NAME") or f"NORAD {nid}"),
+                "type": str(r.get("OBJECT_TYPE") or "UNKNOWN"),
+                "sat": sat,
+                "rp": rp,
+                "ra": ra,
+                "epoch": ep_dt,
+            }
+        items.extend(by_norad.values())
 
     return items, excluded, dups, ref_dt
+
+
+def _parse_utc_iso(raw: str) -> datetime:
+    cleaned = raw.strip()
+    if cleaned.endswith("Z"):
+        cleaned = cleaned[:-1] + "+00:00"
+    dt = datetime.fromisoformat(cleaned)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _merge_step_intervals(steps_hit: list[int], n_steps: int) -> list[tuple[int, int]]:
+    """Merge sorted coarse hit step indices into non-overlapping [lo_k, hi_k] bracket intervals."""
+    if not steps_hit:
+        return []
+    uniq = sorted(set(steps_hit))
+    intervals: list[tuple[int, int]] = []
+    cur_lo = max(0, uniq[0] - 1)
+    cur_hi = min(n_steps - 1, uniq[0] + 1)
+    for k in uniq[1:]:
+        lo = max(0, k - 1)
+        hi = min(n_steps - 1, k + 1)
+        if lo <= cur_hi:
+            cur_hi = max(cur_hi, hi)
+        else:
+            intervals.append((cur_lo, cur_hi))
+            cur_lo, cur_hi = lo, hi
+    intervals.append((cur_lo, cur_hi))
+    return intervals
 
 
 def _load_catalog_records(
@@ -183,22 +238,17 @@ def _load_catalog_records(
     catalog_source: Literal["world_full", "public_snapshot"] = "world_full",
     custom_tles_text: Optional[str] = None,
 ) -> tuple[list[dict[str, Any]], list[ExcludedObjectRecord], int, datetime]:
-    """Return copied catalogue items with optional custom TLE additions and count cap."""
+    """Return copied catalogue items with optional custom TLE additions (latest valid epoch wins) and limit tracking."""
     base_items, base_excluded, dups, ref_dt = _load_base_catalog_cached(catalog_source)
-    items = list(base_items)
+    by_norad: dict[int, dict[str, Any]] = {it["norad"]: it for it in base_items}
     excluded = list(base_excluded)
-    seen_norad = {it["norad"] for it in items}
 
     if custom_tles_text and custom_tles_text.strip():
         custom_parsed = parse_tle_catalog(custom_tles_text)
         for p in custom_parsed:
-            if p.norad_id in seen_norad:
-                dups += 1
-                continue
-            seen_norad.add(p.norad_id)
             n_rad_s = p.mean_motion_rev_per_day * 2.0 * math.pi / 86400.0
             a_km = (MU_EARTH_KM3_S2 / (n_rad_s ** 2)) ** (1.0 / 3.0)
-            items.append({
+            cand = {
                 "norad": p.norad_id,
                 "name": p.name,
                 "type": "CUSTOM_TLE",
@@ -206,49 +256,195 @@ def _load_catalog_records(
                 "rp": a_km * (1.0 - p.eccentricity) - 65.0,
                 "ra": a_km * (1.0 + p.eccentricity) + 65.0,
                 "epoch": p.epoch_utc,
-            })
+            }
+            prev = by_norad.get(p.norad_id)
+            if prev is not None:
+                dups += 1
+                if p.epoch_utc < prev["epoch"]:
+                    continue
+            by_norad[p.norad_id] = cand
 
+    items = list(by_norad.values())
     if max_objects is not None and len(items) > max_objects:
-        items = items[:max_objects]
+        # Keep custom TLEs ahead of truncation so user-injected objects are always screened
+        customs = [it for it in items if it.get("type") == "CUSTOM_TLE"]
+        others = [it for it in items if it.get("type") != "CUSTOM_TLE"]
+        keep_n = max(0, max_objects - len(customs))
+        kept = customs + others[:keep_n]
+        dropped = others[keep_n:]
+        for d_it in dropped[:25]:
+            excluded.append(
+                ExcludedObjectRecord(
+                    object_id=str(d_it["norad"]),
+                    name=d_it["name"],
+                    reason=f"Excluded by max_objects={max_objects} subset limit",
+                )
+            )
+        items = kept
+        # Carry total limit-excluded count via sentinel list length adjustment handled by caller
+        return items, excluded, dups, ref_dt
     return items, excluded, dups, ref_dt
+
+
+def screen_omm_records_direct(
+    rows: list[dict[str, Any]],
+    start_utc: str | datetime,
+    window_minutes: int = 15,
+    threshold_km: float = 5.0,
+    snapshot_id: str = "custom-omm-records",
+    max_results: Optional[int] = None,
+) -> GlobalScreeningReport:
+    """Screen an explicit list of OMM records at a fixed UTC start time (used by regression & unit tests)."""
+    t_start_perf = time.perf_counter()
+    ref_dt = _parse_utc_iso(start_utc) if isinstance(start_utc, str) else start_utc.astimezone(timezone.utc)
+    by_norad: dict[int, dict[str, Any]] = {}
+    excluded: list[ExcludedObjectRecord] = []
+    dups = 0
+    for r in rows:
+        try:
+            nid = int(r["NORAD_CAT_ID"])
+        except Exception:
+            excluded.append(ExcludedObjectRecord(object_id="UNKNOWN", name=str(r.get("OBJECT_NAME", "?")), reason="Missing NORAD_CAT_ID"))
+            continue
+        try:
+            sat, ep_dt, rp, ra = _omm_to_satrec(r)
+        except Exception as exc:
+            excluded.append(ExcludedObjectRecord(object_id=str(nid), name=str(r.get("OBJECT_NAME", nid)), reason=str(exc)))
+            continue
+        prev = by_norad.get(nid)
+        if prev is not None:
+            dups += 1
+            if ep_dt <= prev["epoch"]:
+                continue
+        by_norad[nid] = {
+            "norad": nid,
+            "name": str(r.get("OBJECT_NAME") or f"NORAD {nid}"),
+            "type": str(r.get("OBJECT_TYPE") or "UNKNOWN"),
+            "sat": sat,
+            "rp": rp,
+            "ra": ra,
+            "epoch": ep_dt,
+        }
+    return _run_screening_over_items(
+        items=list(by_norad.values()),
+        excluded=excluded,
+        dups=dups,
+        ref_dt=ref_dt,
+        window_minutes=window_minutes,
+        threshold_km=threshold_km,
+        snapshot_id=snapshot_id,
+        scan_mode_label="direct_records",
+        excluded_due_to_limit=0,
+        max_results=max_results,
+        t_start_perf=t_start_perf,
+    )
 
 
 def run_global_catalog_screening(req: GlobalScreeningRequest) -> GlobalScreeningReport:
     """Screen all valid unique pairs in loaded catalogue independently of camera/category filters."""
     t_start_perf = time.perf_counter()
 
-    items, excluded, dups, ref_dt = _load_catalog_records(
-        max_objects=req.max_objects,
+    # Determine full count before subset limit so excluded_due_to_limit is exact
+    full_items, full_excluded, dups, default_ref_dt = _load_catalog_records(
+        max_objects=None,
         catalog_source=req.catalog_source,
         custom_tles_text=req.custom_tles_text,
     )
-    total_loaded = len(items) + len(excluded)
+    excluded_due_to_limit = 0
+    items = list(full_items)
+    excluded = list(full_excluded)
+    if req.max_objects is not None and len(items) > req.max_objects:
+        customs = [it for it in items if it.get("type") == "CUSTOM_TLE"]
+        others = [it for it in items if it.get("type") != "CUSTOM_TLE"]
+        keep_n = max(0, req.max_objects - len(customs))
+        items = customs + others[:keep_n]
+        dropped = others[keep_n:]
+        excluded_due_to_limit = len(dropped)
+        for d_it in dropped[:25]:
+            excluded.append(
+                ExcludedObjectRecord(
+                    object_id=str(d_it["norad"]),
+                    name=d_it["name"],
+                    reason=f"Excluded by subset limit (max_objects={req.max_objects})",
+                )
+            )
+    ref_dt = _parse_utc_iso(req.start_utc) if req.start_utc else default_ref_dt
+    snap_id = req.snapshot_id or (
+        "public-tle-snapshot" if req.catalog_source == "public_snapshot" else f"world-catalog-{default_ref_dt.strftime('%Y%m%dT%H%M%SZ')}"
+    )
+    mode_label = (
+        "cached_subset" if (req.max_objects is not None and excluded_due_to_limit > 0)
+        else ("public_snapshot" if req.catalog_source == "public_snapshot" else "full_catalogue")
+    )
+    return _run_screening_over_items(
+        items=items,
+        excluded=excluded,
+        dups=dups,
+        ref_dt=ref_dt,
+        window_minutes=req.window_minutes,
+        threshold_km=req.threshold_km,
+        snapshot_id=snap_id,
+        scan_mode_label=mode_label,
+        excluded_due_to_limit=excluded_due_to_limit,
+        max_results=req.max_results,
+        t_start_perf=t_start_perf,
+    )
+
+
+def _run_screening_over_items(
+    *,
+    items: list[dict[str, Any]],
+    excluded: list[ExcludedObjectRecord],
+    dups: int,
+    ref_dt: datetime,
+    window_minutes: int,
+    threshold_km: float,
+    snapshot_id: str,
+    scan_mode_label: str,
+    excluded_due_to_limit: int,
+    max_results: Optional[int],
+    t_start_perf: float,
+) -> GlobalScreeningReport:
+    """Core all-interval conservative screening engine shared by API & regression tests."""
+    # Exact total loaded accounts for any limit-dropped objects beyond the 25 sample records
+    sample_limit_count = sum(1 for e in excluded if e.reason.startswith("Excluded by subset limit"))
+    extra_excluded = max(0, excluded_due_to_limit - sample_limit_count)
+    total_excluded_initial = len(excluded) + extra_excluded
+    total_loaded = len(items) + total_excluded_initial
+    start_iso = ref_dt.isoformat().replace("+00:00", "Z")
 
     n_obj = len(items)
-    total_pairs = n_obj * (n_obj - 1) // 2
     if n_obj < 2:
         return GlobalScreeningReport(
-            screened_at_utc=ref_dt.isoformat().replace("+00:00", "Z"),
-            window_minutes=req.window_minutes,
-            threshold_km=req.threshold_km,
+            screened_at_utc=start_iso,
+            start_utc=start_iso,
+            snapshot_id=snapshot_id,
+            scan_mode_label=scan_mode_label,
+            window_minutes=window_minutes,
+            threshold_km=threshold_km,
             window_validity_note="Insufficient valid objects.",
             total_loaded_objects=total_loaded,
             valid_screened_objects=n_obj,
-            excluded_count=len(excluded),
-            excluded_objects_sample=excluded[:20],
+            excluded_count=total_excluded_initial,
+            excluded_due_to_limit=excluded_due_to_limit,
+            excluded_objects_sample=excluded[:25],
             duplicates_removed=dups,
             total_possible_pairs=0,
             covered_pairs=0,
             shell_pruned_pairs=0,
             spatial_hash_candidates=0,
+            candidate_intervals_count=0,
             candidate_encounters_count=0,
+            encounters_returned=0,
+            truncated=False,
+            incomplete_reason="Fewer than 2 valid objects available for pairwise screening.",
             processing_ms=round((time.perf_counter() - t_start_perf) * 1000.0, 2),
             screening_coverage_pct=0.0,
         )
 
-    duration_s = req.window_minutes * 60.0
-    # Choose coarse temporal step so spatial grid remains fast while guaranteeing chord overlap bound
-    coarse_step_s = 60.0 if duration_s <= 3600 else (120.0 if duration_s <= 21600 else 180.0)
+    duration_s = window_minutes * 60.0
+    # Conservative coarse temporal step catching brief crossings & multiple passes per orbit
+    coarse_step_s = 30.0 if duration_s <= 3600 else (45.0 if duration_s <= 21600 else 60.0)
     n_steps = max(2, int(math.ceil(duration_s / coarse_step_s)) + 1)
     offsets_s = np.linspace(0.0, duration_s, n_steps)
 
@@ -261,8 +457,7 @@ def run_global_catalog_screening(req: GlobalScreeningRequest) -> GlobalScreening
     fr_arr = fr0 + offsets_s / 86400.0
 
     valid_sats = SatrecArray([it["sat"] for it in items])
-    e_mat, r_teme_mat, v_teme_mat = valid_sats.sgp4(jd_arr, fr_arr)
-    # r_teme_mat shape: (n_obj, n_steps, 3)
+    e_mat, r_teme_mat, _v_teme_mat = valid_sats.sgp4(jd_arr, fr_arr)
 
     # Exclude objects that threw any SGP4 propagation error across window
     good_mask = np.all(e_mat == 0, axis=1) & np.all(np.isfinite(r_teme_mat), axis=(1, 2))
@@ -278,22 +473,26 @@ def run_global_catalog_screening(req: GlobalScreeningRequest) -> GlobalScreening
 
     items = [items[i] for i in good_indices]
     r_mat = r_teme_mat[good_indices]
-    v_mat = v_teme_mat[good_indices]
     n_valid = len(items)
+    total_excluded = len(excluded) + extra_excluded
     total_pairs = n_valid * (n_valid - 1) // 2
+
+    ages_h = [abs((ref_dt - it["epoch"]).total_seconds()) / 3600.0 for it in items if it.get("epoch") is not None]
+    median_age_h = round(float(np.median(ages_h)), 2) if ages_h else None
 
     rp_arr = np.array([it["rp"] for it in items], dtype=np.float64)
     ra_arr = np.array([it["ra"] for it in items], dtype=np.float64)
 
-    # Exact safe spatial cell size: v_rel_max (~16 km/s) * 0.5 * coarse_step_s + threshold_km + margin
+    # Conservative voxel cell size with relative velocity (16.5 km/s) + orbital curvature bound
     actual_step = float(offsets_s[1] - offsets_s[0])
-    cell_km = req.threshold_km + 16.5 * (0.5 * actual_step) + 45.0
+    half_step = 0.5 * actual_step
+    curvature_margin_km = 0.5 * 0.025 * (half_step ** 2)
+    cell_km = threshold_km + 16.5 * half_step + curvature_margin_km + 20.0
 
-    # Broad-phase 3D spatial voxel hashing per time step across all valid objects
+    # Broad-phase 3D spatial voxel hashing per time step — KEEP ALL HITTING STEPS PER PAIR
     candidate_pairs: dict[tuple[int, int], list[int]] = {}
     for k in range(n_steps):
         pts = r_mat[:, k, :]
-        # Quantize to 3D integer grid cells
         cells = np.floor(pts / cell_km).astype(np.int64)
         buckets: dict[tuple[int, int, int], list[int]] = {}
         for i in range(n_valid):
@@ -307,7 +506,7 @@ def run_global_catalog_screening(req: GlobalScreeningRequest) -> GlobalScreening
                     for dz in (-1, 0, 1):
                         nkey = (cx + dx, cy + dy, cz + dz)
                         if nkey < key:
-                            continue  # symmetry check avoids double inspection of cell pair!
+                            continue
                         other = buckets.get(nkey)
                         if not other:
                             continue
@@ -320,10 +519,9 @@ def run_global_catalog_screening(req: GlobalScreeningRequest) -> GlobalScreening
                                 if i == j:
                                     continue
                                 ii, jj = (i, j) if i < j else (j, i)
-                                # Level 1 shell filter check
-                                if rp_i > ra_arr[j] + req.threshold_km or rp_arr[j] > ra_i + req.threshold_km:
+                                # Level 1 shell filter check (conservative ±65 km margin baked into rp/ra)
+                                if rp_i > ra_arr[j] + threshold_km or rp_arr[j] > ra_i + threshold_km:
                                     continue
-                                # Euclidean broad-phase distance check at epoch k
                                 d_k = float(np.linalg.norm(pts[j] - pi))
                                 if d_k <= cell_km:
                                     lst = candidate_pairs.get((ii, jj))
@@ -332,42 +530,87 @@ def run_global_catalog_screening(req: GlobalScreeningRequest) -> GlobalScreening
                                     elif lst[-1] != k:
                                         lst.append(k)
 
-    # Also evaluate linear chord proximity between steps around every active candidate pair
-    encounters: list[GlobalCandidateEncounter] = []
+    # Refine EVERY distinct merged interval per candidate pair (incl. endpoints & sub-minima)
+    encounters_by_key: dict[tuple[int, int, int], GlobalCandidateEncounter] = {}
+    total_candidate_intervals = 0
     for (i, j), steps_hit in candidate_pairs.items():
-        # Refine tightly around best step (+- 1 coarse interval)
         si = items[i]["sat"]
         sj = items[j]["sat"]
         r0_sep = float(np.linalg.norm(r_mat[j, 0, :] - r_mat[i, 0, :]))
+        intervals = _merge_step_intervals(steps_hit, n_steps)
+        total_candidate_intervals += len(intervals)
 
-        best_k = min(steps_hit, key=lambda kk: float(np.linalg.norm(r_mat[j, kk, :] - r_mat[i, kk, :])))
-        lo_t = max(0.0, float(offsets_s[max(0, best_k - 1)]))
-        hi_t = min(duration_s, float(offsets_s[min(n_steps - 1, best_k + 1)]))
+        def eval_state(t_off: float) -> tuple[float, float]:
+            fr_cur = fr0 + t_off / 86400.0
+            e1, r1, v1 = si.sgp4(jd0, fr_cur)
+            e2, r2, v2 = sj.sgp4(jd0, fr_cur)
+            if e1 != 0 or e2 != 0:
+                return 1e9, 0.0
+            d = math.sqrt((r2[0] - r1[0]) ** 2 + (r2[1] - r1[1]) ** 2 + (r2[2] - r1[2]) ** 2)
+            rv = math.sqrt((v2[0] - v1[0]) ** 2 + (v2[1] - v1[1]) ** 2 + (v2[2] - v1[2]) ** 2)
+            return d, rv
 
         def sep_at(t_off: float) -> float:
-            fr_cur = fr0 + t_off / 86400.0
-            e1, r1, _ = si.sgp4(jd0, fr_cur)
-            e2, r2, _ = sj.sgp4(jd0, fr_cur)
-            if e1 != 0 or e2 != 0:
-                return 1e9
-            return math.sqrt((r2[0] - r1[0]) ** 2 + (r2[1] - r1[1]) ** 2 + (r2[2] - r1[2]) ** 2)
+            return eval_state(t_off)[0]
 
-        res = minimize_scalar(sep_at, bounds=(lo_t, hi_t), method="bounded", options={"xatol": 1e-3})
-        t_tca = float(res.x)
-        fr_tca = fr0 + t_tca / 86400.0
-        _, r1, v1 = si.sgp4(jd0, fr_tca)
-        _, r2, v2 = sj.sgp4(jd0, fr_tca)
-        min_sep = math.sqrt((r2[0] - r1[0]) ** 2 + (r2[1] - r1[1]) ** 2 + (r2[2] - r1[2]) ** 2)
-        if min_sep <= req.threshold_km:
-            rel_v = math.sqrt((v2[0] - v1[0]) ** 2 + (v2[1] - v1[1]) ** 2 + (v2[2] - v1[2]) ** 2)
-            tca_dt = ref_dt + timedelta(seconds=t_tca)
+        for lo_k, hi_k in intervals:
+            lo_t = float(offsets_s[lo_k])
+            hi_t = float(offsets_s[hi_k])
+            if hi_t <= lo_t:
+                continue
+
+            # Dense sub-scan inside each interval to detect multiple local minima / near-parallel dips
+            sub_step = min(15.0, max(5.0, (hi_t - lo_t) / 8.0))
+            n_sub = max(3, int(math.ceil((hi_t - lo_t) / sub_step)) + 1)
+            sub_ts = np.linspace(lo_t, hi_t, n_sub)
+            sub_ds = [sep_at(float(ts)) for ts in sub_ts]
+
+            refine_brackets: list[tuple[float, float]] = []
+            # Check endpoints explicitly
+            endpoint_candidates: list[float] = []
+            if sub_ds[0] <= sub_ds[1] and sub_ds[0] <= threshold_km:
+                endpoint_candidates.append(float(sub_ts[0]))
+            if sub_ds[-1] <= sub_ds[-2] and sub_ds[-1] <= threshold_km:
+                endpoint_candidates.append(float(sub_ts[-1]))
+            # Every interior local minimum or dip near threshold
+            for m in range(1, n_sub - 1):
+                if (sub_ds[m] <= sub_ds[m - 1] and sub_ds[m] <= sub_ds[m + 1]) or sub_ds[m] <= threshold_km + 16.5 * sub_step:
+                    refine_brackets.append((float(sub_ts[m - 1]), float(sub_ts[m + 1])))
+
+            best_points: list[tuple[float, float, float]] = []
+            for t_ep in endpoint_candidates:
+                d_ep, rv_ep = eval_state(t_ep)
+                if d_ep <= threshold_km:
+                    best_points.append((t_ep, d_ep, rv_ep))
+            for b_lo, b_hi in refine_brackets:
+                res = minimize_scalar(sep_at, bounds=(b_lo, b_hi), method="bounded", options={"xatol": 1e-3})
+                t_tca = float(res.x)
+                min_sep, rel_v = eval_state(t_tca)
+                if min_sep <= threshold_km:
+                    best_points.append((t_tca, min_sep, rel_v))
+
+            # Fallback whole-interval refinement if none triggered above
+            if not best_points and min(sub_ds) <= threshold_km + 12.0:
+                res = minimize_scalar(sep_at, bounds=(lo_t, hi_t), method="bounded", options={"xatol": 1e-3})
+                t_tca = float(res.x)
+                min_sep, rel_v = eval_state(t_tca)
+                if min_sep <= threshold_km:
+                    best_points.append((t_tca, min_sep, rel_v))
+
             na, nb = items[i]["norad"], items[j]["norad"]
-            prio: Literal["CRITICAL_REVIEW", "ELEVATED_REVIEW", "ROUTINE_WATCH"] = (
-                "CRITICAL_REVIEW" if min_sep <= 1.0 else "ELEVATED_REVIEW" if min_sep <= 5.0 else "ROUTINE_WATCH"
-            )
-            encounters.append(
-                GlobalCandidateEncounter(
-                    event_id=f"global-{min(na, nb)}-{max(na, nb)}-{tca_dt.strftime('%Y%m%dT%H%M%SZ')}",
+            pair_a, pair_b = (na, nb) if na < nb else (nb, na)
+            for t_tca, min_sep, rel_v in best_points:
+                # Deduplicate by (object pair, encounter time bucket of 15 s) keeping minimum separation
+                dedup_key = (pair_a, pair_b, int(round(t_tca / 15.0)))
+                existing = encounters_by_key.get(dedup_key)
+                if existing is not None and existing.min_separation_km <= min_sep:
+                    continue
+                tca_dt = ref_dt + timedelta(seconds=t_tca)
+                prio: Literal["CRITICAL_REVIEW", "ELEVATED_REVIEW", "ROUTINE_WATCH"] = (
+                    "CRITICAL_REVIEW" if min_sep <= 1.0 else "ELEVATED_REVIEW" if min_sep <= 5.0 else "ROUTINE_WATCH"
+                )
+                encounters_by_key[dedup_key] = GlobalCandidateEncounter(
+                    event_id=f"global-{pair_a}-{pair_b}-{tca_dt.strftime('%Y%m%dT%H%M%SZ')}",
                     norad_a=na,
                     norad_b=nb,
                     name_a=items[i]["name"],
@@ -381,32 +624,53 @@ def run_global_catalog_screening(req: GlobalScreeningRequest) -> GlobalScreening
                     relative_speed_km_s=round(rel_v, 3),
                     screening_priority=prio,
                 )
-            )
 
-    encounters.sort(key=lambda e: (e.min_separation_km, e.tca_offset_s))
+    encounters = sorted(encounters_by_key.values(), key=lambda e: (e.min_separation_km, e.tca_offset_s))
+    total_enc = len(encounters)
+    truncated = False
+    returned_enc = encounters
+    if max_results is not None and total_enc > max_results:
+        returned_enc = encounters[:max_results]
+        truncated = True
+
     elapsed_ms = round((time.perf_counter() - t_start_perf) * 1000.0, 2)
     validity = (
         "Valid short/medium-term SGP4 horizon for current GP snapshot."
-        if req.window_minutes <= 360
+        if window_minutes <= 360
         else "Longer 12h–24h SGP4 GP predictions accumulate solar-flux drag drift; verify epoch freshness."
+    )
+    incomplete_reason = (
+        f"Subset scan excluded {excluded_due_to_limit:,} catalogue object(s) due to max_objects limit."
+        if excluded_due_to_limit > 0
+        else None
     )
 
     return GlobalScreeningReport(
-        screened_at_utc=ref_dt.isoformat().replace("+00:00", "Z"),
-        window_minutes=req.window_minutes,
-        threshold_km=req.threshold_km,
+        screened_at_utc=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        start_utc=start_iso,
+        snapshot_id=snapshot_id,
+        element_age_hours_median=median_age_h,
+        scan_mode_label=scan_mode_label,
+        window_minutes=window_minutes,
+        threshold_km=threshold_km,
+        coarse_step_s=round(actual_step, 2),
         window_validity_note=validity,
         total_loaded_objects=total_loaded,
         valid_screened_objects=n_valid,
-        excluded_count=len(excluded),
-        excluded_objects_sample=excluded[:20],
+        excluded_count=total_excluded,
+        excluded_due_to_limit=excluded_due_to_limit,
+        excluded_objects_sample=excluded[:25],
         duplicates_removed=dups,
         total_possible_pairs=total_pairs,
-        covered_pairs=total_pairs,  # exact pruning guarantees complete coverage of valid pairs
+        covered_pairs=total_pairs,
         shell_pruned_pairs=max(0, total_pairs - len(candidate_pairs)),
         spatial_hash_candidates=len(candidate_pairs),
-        candidate_encounters_count=len(encounters),
+        candidate_intervals_count=total_candidate_intervals,
+        candidate_encounters_count=total_enc,
+        encounters_returned=len(returned_enc),
+        truncated=truncated,
+        incomplete_reason=incomplete_reason,
         processing_ms=elapsed_ms,
         screening_coverage_pct=100.0 if total_pairs > 0 else 0.0,
-        encounters=encounters[:150],
+        encounters=returned_enc,
     )

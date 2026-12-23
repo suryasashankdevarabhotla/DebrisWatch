@@ -97,7 +97,8 @@ def test_invalid_or_missing_6x6_covariance_honesty() -> None:
 
 
 def test_ccsds_cdm_and_oem_parsing() -> None:
-    cdm = "\n".join([
+    # 1. Diagonal-only CDM (6 terms, 15 off-diagonal terms absent) must NOT be labeled full measured covariance
+    cdm_diag = "\n".join([
         "CCSDS_CDM_VERS = 1.0",
         "TCA = 2026-12-11T08:15:30Z",
         "OBJECT1_NAME = TEST-SAT",
@@ -110,18 +111,134 @@ def test_ccsds_cdm_and_oem_parsing() -> None:
         "CTDOT_TDOT = 0.09",
         "CNDOT_NDOT = 0.01",
     ])
-    parsed = parse_ccsds_or_covariance(cdm)
-    assert parsed.valid is True
-    assert parsed.message_type == "CDM"
-    assert parsed.uncertainty_label == "Measured Uncertainty"
-    assert parsed.has_full_6x6_covariance is True
-    # sqrt(10000 m^2) = 100 m; sqrt(40000 m^2) = 200 m
-    assert parsed.position_sigma_m == [100.0, 200.0, 50.0]
+    parsed_diag = parse_ccsds_or_covariance(cdm_diag)
+    assert parsed_diag.valid is True
+    assert parsed_diag.message_type == "CDM"
+    assert parsed_diag.covariance_completeness == "DIAGONAL_ONLY"
+    assert parsed_diag.has_full_6x6_covariance is False
+    assert parsed_diag.uncertainty_label == "Estimated Uncertainty"
+    assert parsed_diag.pc_status == "UNAVAILABLE"
+    assert parsed_diag.position_sigma_m == [100.0, 200.0, 50.0]
+
+    # 2. Full 21-term CDM with ORIGINATOR -> FULL_6X6 measured
+    cdm_full = "\n".join([
+        "CCSDS_CDM_VERS = 1.0",
+        "ORIGINATOR = TEST-OPERATOR",
+        "TCA = 2026-12-11T08:15:30Z",
+        "OBJECT = OBJECT1",
+        "OBJECT_NAME = TEST-SAT-A",
+        "OBJECT_DESIGNATOR = 2026-001A",
+        "REF_FRAME = RTN",
+        "CR_R = 10000.0",
+        "CT_R = -100.0", "CT_T = 40000.0",
+        "CN_R = 50.0", "CN_T = 80.0", "CN_N = 2500.0",
+        "CRDOT_R = 0.01", "CRDOT_T = -0.02", "CRDOT_N = 0.005", "CRDOT_RDOT = 0.04",
+        "CTDOT_R = -0.01", "CTDOT_T = 0.03", "CTDOT_N = -0.002", "CTDOT_RDOT = -0.001", "CTDOT_TDOT = 0.09",
+        "CNDOT_R = 0.002", "CNDOT_T = -0.003", "CNDOT_N = 0.004", "CNDOT_RDOT = 0.0001", "CNDOT_TDOT = -0.0002", "CNDOT_NDOT = 0.01",
+        "OBJECT = OBJECT2",
+        "OBJECT_NAME = TEST-SAT-B",
+        "OBJECT_DESIGNATOR = 2026-002B",
+        "REF_FRAME = RTN",
+    ])
+    parsed_full = parse_ccsds_or_covariance(cdm_full)
+    assert parsed_full.valid is True
+    assert parsed_full.has_full_6x6_covariance is True
+    assert parsed_full.covariance_completeness == "FULL_6X6"
+    assert parsed_full.uncertainty_label == "Measured Uncertainty"
+    assert len(parsed_full.objects_parsed) == 2
+
+    # 3. Duplicate KVN field rejected
+    dup_cdm = cdm_diag + "\nCR_R = 9999.0"
+    assert parse_ccsds_or_covariance(dup_cdm).valid is False
+
+    # 4. Conflicting units rejected
+    unit_conflict = "\n".join([
+        "CCSDS_CDM_VERS = 1.0",
+        "TCA = 2026-12-11T08:15:30Z",
+        "REF_FRAME = RTN",
+        "CR_R = 10000.0 [m**2]",
+        "CT_T = 0.04 [km**2]",
+        "CN_N = 2500.0 [m**2]",
+    ])
+    assert parse_ccsds_or_covariance(unit_conflict).valid is False
+
+    # 5. Cartesian OEM covariance without state vector must NOT pretend to be RTN
+    oem_cart = "\n".join([
+        "CCSDS_OEM_VERS = 2.0",
+        "EPOCH = 2026-12-11T08:15:30Z",
+        "REF_FRAME = EME2000",
+        "CX_X = 0.01",
+        "CY_X = 0.0", "CY_Y = 0.04",
+        "CZ_X = 0.0", "CZ_Y = 0.0", "CZ_Z = 0.02",
+        "CXDOT_X = 0.0", "CXDOT_Y = 0.0", "CXDOT_Z = 0.0", "CXDOT_XDOT = 1e-6",
+        "CYDOT_X = 0.0", "CYDOT_Y = 0.0", "CYDOT_Z = 0.0", "CYDOT_XDOT = 0.0", "CYDOT_YDOT = 1e-6",
+        "CZDOT_X = 0.0", "CZDOT_Y = 0.0", "CZDOT_Z = 0.0", "CZDOT_XDOT = 0.0", "CZDOT_YDOT = 0.0", "CZDOT_ZDOT = 1e-6",
+    ])
+    parsed_oem = parse_ccsds_or_covariance(oem_cart)
+    assert parsed_oem.valid is True
+    assert parsed_oem.cov_6x6_rtn is None
+    assert parsed_oem.has_full_6x6_covariance is False
 
     bad_cdm = "CCSDS_CDM_VERS = 1.0\nREF_FRAME = RTN\nCR_R = -10.0"
     parsed_bad = parse_ccsds_or_covariance(bad_cdm)
     assert parsed_bad.valid is False
     assert parsed_bad.uncertainty_label == "Uncertainty Unavailable"
+
+
+def test_calsphere_90000_90001_regression_python() -> None:
+    """Reproduce user-specified CALSPHERE 1 clone test: ~1.67 km at +482 s inside 15 min window."""
+    import json
+    from pathlib import Path
+    from backend.app.global_screening import screen_omm_records_direct
+
+    cat = json.loads(Path("frontend/public/data/world-catalog.json").read_text(encoding="utf-8"))
+    tmpl = dict(cat["rows"][0])
+    base = {
+        **tmpl,
+        "EPOCH": "2026-12-11T05:01:48.446000",
+        "MEAN_MOTION": 15.0,
+        "ECCENTRICITY": 0.0001,
+        "RA_OF_ASC_NODE": 5.0,
+        "ARG_OF_PERICENTER": 0.0,
+        "MEAN_ANOMALY": 330.0,
+        "BSTAR": 0.0,
+        "MEAN_MOTION_DOT": 0.00000559,
+        "MEAN_MOTION_DDOT": 0.0,
+    }
+    r0 = {**base, "NORAD_CAT_ID": 90000, "OBJECT_NAME": "TEST-90000", "INCLINATION": 52.0}
+    r1 = {**base, "NORAD_CAT_ID": 90001, "OBJECT_NAME": "TEST-90001", "INCLINATION": 57.0}
+
+    rep = screen_omm_records_direct(
+        rows=[r0, r1],
+        start_utc="2026-12-11T05:01:48.446Z",
+        window_minutes=15,
+        threshold_km=5.0,
+    )
+    assert rep.candidate_encounters_count >= 1
+    assert rep.candidate_intervals_count >= 1
+    hit = rep.encounters[0]
+    assert {hit.norad_a, hit.norad_b} == {90000, 90001}
+    assert 1.5 <= hit.min_separation_km <= 1.85
+    assert 475.0 <= hit.tca_offset_s <= 490.0
+
+
+def test_esa_kelvins_csv_validator_event_time_split() -> None:
+    from backend.app.ml_loader import load_esa_kelvins_conjunction_csv
+
+    csv_text = "\n".join([
+        "event_id,time_to_tca,risk",
+        "ev1,5.0,0.01",
+        "ev1,2.0,0.02",
+        "ev2,6.0,0.05",
+        "ev3,7.0,0.20",
+        "ev4,8.0,0.10",
+        "ev5,9.0,0.30",
+    ])
+    out = load_esa_kelvins_conjunction_csv(csv_text)
+    assert out["status"] == "validated"
+    assert out["total_events"] == 5
+    assert out["train_events"] == 4
+    assert out["test_events"] == 1
 
 
 def test_rtn_eci_block_transform_orthonormal() -> None:
