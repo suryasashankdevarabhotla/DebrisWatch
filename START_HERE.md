@@ -1,5 +1,9 @@
 # Start Here — DebrisWatch
 
+> **BRUNO edition · 24 December 2026**  
+> Extract the full archive into a new folder. Open that folder in Antigravity. On Windows, run **Start_BRUNO.cmd** for first-time setup and launch. See [BRUNO_GUIDE.md](BRUNO_GUIDE.md) for prerequisites, gestures, microphone permissions, test results and limitations. The older performance reports describe earlier builds.
+
+
 **DebrisWatch** is a civilian orbital safety, collision avoidance, and atmospheric re-entry intelligence platform (AICUXORA 2027 · Space Technology · Statement 1). It centers everything on a single full-screen interactive **3D CesiumJS Earth** showing **what is known, what is simulated, and how much uncertainty remains**, with all workflows organized neatly inside the upper-right **`•••`** menu.
 
 > **Civilian Safety & Simulation Notice:** All avoidance burns, telemetry faults, launch corridors, and re-entry ground footprints are strictly educational simulations or dated public archives. DebrisWatch never commands spacecraft, never predicts exact unverified impact pins from TLEs alone, and is **not validated by or equivalent to NASA ORSAT/DAS or ESA DRAMA/SCARAB**.

@@ -288,7 +288,7 @@ function HealthBody({
             : "Verify recovery with new readings before closing the incident."}
         </p>
       </div>
-      <div className="sim-block" style={{ marginTop: 8 }}>
+      {r.norad_id === 0 && r.source === "Local simulation" && <div className="sim-block" style={{ marginTop: 8 }}>
         <b>Recovery alternatives comparison (Educational)</b>
         <div className="pass-grid">
           <span>
@@ -304,7 +304,7 @@ function HealthBody({
             Est. 3.1 min · Payload off
           </span>
         </div>
-      </div>
+      </div>}
       <div className="incident-footnote">
         {r.source} · {fullTime(Date.parse(r.observed))}
         <br />

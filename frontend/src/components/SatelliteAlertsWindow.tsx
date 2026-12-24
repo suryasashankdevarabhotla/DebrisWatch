@@ -159,14 +159,14 @@ export function SatelliteAlertsWindow({
           className="primary"
           onClick={() =>
             onInvestigateWithAI(
-              `Investigate the ${investigation.emergency_type} for ${investigation.satellite_name} and explain the best recovery option.`
+              !investigation.is_simulation ? "Investigate this alert" : `Investigate the ${investigation.emergency_type} for ${investigation.satellite_name} and explain the best recovery option.`
             )
           }
         >
           Investigate with AI
         </button>
-        <button onClick={onRunSimulation}>Run simulation</button>
-        <button onClick={onViewEncounter}>View encounter</button>
+        {investigation.is_simulation && <button onClick={onRunSimulation}>Run simulation</button>}
+        {investigation.is_simulation && <button onClick={onViewEncounter}>View encounter</button>}
         <button onClick={onViewTrajectory}>View trajectory</button>
         <button onClick={exportReport}>Generate report</button>
         <button onClick={onAcknowledge}>Acknowledge</button>

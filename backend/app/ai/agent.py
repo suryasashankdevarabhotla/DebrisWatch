@@ -362,7 +362,7 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
                         epoch_utc=m.get("epoch_utc"),
                     )
                     break
-    ref_clock = req.simulation_clock_utc
+    ref_clock = req.simulation_clock_utc or _now_utc()
     tools: list[AIToolExecutionRecord] = []
     blocks: list[AIRichBlock] = []
     commands: list[AIClientCommand] = []
@@ -635,6 +635,33 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
                 suggestions=["Run a simulation", "Show me the predicted trajectory"],
             )
 
+        if "demo 9" not in low and "fictional" not in low and "simulated" not in low:
+            published = tool_get_active_alerts(5, reference_utc=ref_clock, future_only=True)
+            tools.append(published)
+            events = published.payload.get("top_events") or []
+            stale = published.payload.get("snapshot_expired")
+            detail = "No upcoming pass was found in the cached snapshot."
+            if stale:
+                detail = "The cached snapshot has expired. Refresh the catalogue before reviewing upcoming passes."
+            elif published.execution_status != "ok":
+                detail = "The public approach feed is unavailable."
+            elif events:
+                nearest = events[0]
+                detail = (f"Closest listed future pass: {nearest['nameA']} and {nearest['nameB']}, "
+                          f"{nearest['km']:.3f} km at {nearest['utc']}.")
+            return _finalize_response(
+                req=req, reply=_localized_core(req.language,
+                    f"{detail} Pc unavailable. The minimum distance alone cannot identify the highest collision probability.",
+                    "टक्कर की संभावना उपलब्ध नहीं है। केवल दूरी से जोखिम तय नहीं किया जा सकता।",
+                    "ఢీకొనే సంభావ్యత అందుబాటులో లేదు. దూరంతో మాత్రమే ప్రమాదాన్ని నిర్ధారించలేము."),
+                technical=published.summary, confidence="Public forecast only. No live spacecraft confirmation.",
+                tools=tools, blocks=[], commands=[],
+                actions=[AIActionCard(label="Open global screening", action_type="show_on_globe",
+                    command=AIClientCommand(command="open_global_screening")),
+                    AIActionCard(label="Run fictional Demo 9", action_type="send_prompt", prompt="Run a collision simulation")],
+                suggestions=["Open global screening", "Run a collision simulation"],
+            )
+
         t_sim = tool_get_collision_risk_and_simulation("nominal")
         t_pub = tool_get_active_alerts(5, reference_utc=ref_clock, future_only=False)
         tools.extend([t_sim, t_pub])
@@ -811,7 +838,8 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
 
     # 6. Emergency / health / telemetry investigation
     if any(k in low for k in ("emergency", "problem", "health", "battery", "thermal", "malfunction", "anomaly", "investigate")):
-        is_selected_real = bool(sel and sel.norad_id and sel.norad_id > 0 and "sim" not in low and "test" not in low and "battery" not in low)
+        exercise = any(token in low for token in ("simulat", "test", "demo", "exercise", "fictional"))
+        is_selected_real = bool(sel and sel.norad_id and sel.norad_id > 0 and not exercise)
         if is_selected_real and sel:
             t_h = tool_get_satellite_health_demo("disconnected", sel.object_name)
             tools.append(t_h)
@@ -833,6 +861,11 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
                 suggestions=["Run a simulated battery thermal emergency", "Are any objects approaching it?"],
             )
 
+        if not exercise:
+            return _finalize_response(
+                req=req, reply="Spacecraft health is UNKNOWN without a matching operator report. Open Alerts or ask to run the battery simulation.",
+                technical="No scenario was requested.", confidence="No verified matching evidence.",
+                tools=tools, blocks=[], commands=[], actions=[], suggestions=["Show alerts", "Run demo 8"])
         inv = investigate_emergency(AIEmergencyInvestigationRequest(scenario_mode="battery_thermal"))
         tools.append(tool_get_satellite_health_demo("battery_thermal"))
         blocks.append(

@@ -1,5 +1,9 @@
 # DebrisWatch
 
+> **BRUNO edition · 24 December 2026**  
+> Extract the full archive into a new folder. Open that folder in Antigravity. On Windows, run **Start_BRUNO.cmd** for first-time setup and launch. See [BRUNO_GUIDE.md](BRUNO_GUIDE.md) for prerequisites, gestures, microphone permissions, test results and limitations. The older performance reports describe earlier builds.
+
+
 **AICUXORA 2027 · Space Technology · Statement 1**
 
 DebrisWatch is an installable, offline-capable civilian orbital-traffic and collision-avoidance simulator for **Windows PCs/laptops** and **Android phones/tablets**.
@@ -23,7 +27,7 @@ DebrisWatch is an installable, offline-capable civilian orbital-traffic and coll
   - Combines `Simulated Pc`, time remaining to TCA, uncertainty envelope width, and epoch freshness ([`backend/app/ranking.py`](backend/app/ranking.py)), clearly separating **`Proven High Risk`** from **`Uncertain — Review Required`** and assigning a separate **`Screening Priority`** when `Pc` is unavailable, with explainable rank drivers and distance-only baseline comparisons.
 - **D. Simulated Avoidance**:
   - Compares `No Action` against multiple RTN impulsive burn options propagated with the identical documented `DOP853` $J_2$+Drag model ([`backend/app/maneuver.py`](backend/app/maneuver.py), never editing TLEs).
-  - Re-screens post-burn trajectories across all catalog objects, rejects options failing fuel, mission, secondary conjunction, or uncertainty-clearance constraints, and recommends the lowest-cost qualifying burn.
+  - Re-screens post-burn trajectories across the supplied scenario objects, rejects options failing fuel, mission, secondary conjunction, or uncertainty-clearance constraints, and recommends the lowest-cost qualifying burn.
 - **E. Robustness Variants**:
   - **Nominal**, **Stale** (42h drag drift + probability dilution), **Incomplete** (missing covariance stays null -> `Pc unavailable`), and **Noisy** (fixed seed `2027042`) recompute all outputs and visibly shift priority and avoidance recommendations ([`backend/app/robustness.py`](backend/app/robustness.py)).
 - **3D Globe, Encounter View, 2D Fallback & Offline PWA**:

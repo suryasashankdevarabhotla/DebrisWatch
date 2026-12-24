@@ -151,12 +151,15 @@ function runOfflineFallback(
     commands.push({ command: "open_historical_ers2" });
     reply = "Offline Local Rules: opened ERS-2 (21 Feb 2024) historical re-entry replay (zero fabricated recovery coordinates).";
     prov = ["historical"];
-  } else if (low.includes("highest") || low.includes("collision") || low.includes("simulate") || low.includes("avoidance")) {
+  } else if (!/demo|simulat|fictional|exercise/.test(low) && /highest|collision|risk|approaching|emergency|battery|alert/.test(low)) {
+    reply = "Offline. I cannot verify current risks or health. Review the dated dashboard data or explicitly request a simulation.";
+    prov = ["unavailable"];
+  } else if (low.includes("highest") || low.includes("collision") || low.includes("avoidance")) {
     commands.push({ command: "open_encounter_lab", params: { scenario_id: low.includes("degraded") || low.includes("stale") ? "replay-3-degraded-tracking" : "replay-2-critical-conjunction" } });
     reply = "Offline Local Rules: backend is disconnected, so I opened the cached fictional **CIVSAT-1 vs DEBRIS-ALPHA** replay from `offline-bundle.v1.json`. Public TLE Pc stays unavailable.";
     prov = ["simulated"];
   } else if (low.includes("emergency") || low.includes("battery")) {
-    commands.push({ command: "open_alerts_window" });
+    commands.push({ command: "open_alerts_window", params:{demo:"battery"} });
     reply = "Offline Local Rules: opened the simulated emergency investigation window (DW-SIM-SAT-07 battery thermal exercise).";
     prov = ["simulated"];
   } else if (noradMatch || low.includes("iss") || low.includes("hubble")) {
@@ -231,7 +234,7 @@ export async function sendAIChatStream(opts: {
         active_scan_summary: opts.activeScanSummary ?? null,
         history: opts.history.slice(-10),
         attachment: opts.attachment,
-        use_external_llm: true,
+        use_external_llm: !opts.activeAlert,
         external_upload_consent: Boolean(opts.externalUploadConsent),
       }),
       signal: opts.signal,

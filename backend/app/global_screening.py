@@ -558,7 +558,7 @@ def _run_screening_over_items(
                                         lst.append(k)
 
     # Refine EVERY distinct merged interval per candidate pair (incl. endpoints & sub-minima)
-    encounters_by_key: dict[tuple[int, int, int], GlobalCandidateEncounter] = {}
+    encounters_by_key: dict[tuple[int, int, tuple[int, int]], GlobalCandidateEncounter] = {}
     total_candidate_intervals = 0
     for (i, j), steps_hit in candidate_pairs.items():
         si = items[i]["sat"]
@@ -626,11 +626,19 @@ def _run_screening_over_items(
 
             na, nb = items[i]["norad"], items[j]["norad"]
             pair_a, pair_b = (na, nb) if na < nb else (nb, na)
-            for t_tca, min_sep, rel_v in best_points:
-                # Deduplicate by (object pair, encounter time bucket of 15 s) keeping minimum separation
-                dedup_key = (pair_a, pair_b, int(round(t_tca / 15.0)))
+            # Several overlapping refinements can land on the edges of one
+            # continuous pass. Split only when an intervening sample exits
+            # the review band, and retain the best minimum in that pass.
+            sample_index = 0
+            segment = (lo_k, -1)
+            for t_tca, min_sep, rel_v in sorted(best_points):
+                while sample_index < len(sub_ts) and sub_ts[sample_index] < t_tca:
+                    if sub_ds[sample_index] > threshold_km:
+                        segment = (lo_k, sample_index)
+                    sample_index += 1
+                dedup_key = (pair_a, pair_b, segment)
                 existing = encounters_by_key.get(dedup_key)
-                if existing is not None and existing.min_separation_km <= min_sep:
+                if existing is not None and existing.min_separation_km <= round(min_sep, 4):
                     continue
                 tca_dt = ref_dt + timedelta(seconds=t_tca)
                 prio: Literal["CRITICAL_REVIEW", "ELEVATED_REVIEW", "ROUTINE_WATCH"] = (

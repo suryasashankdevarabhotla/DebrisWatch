@@ -1,0 +1,290 @@
+.world button.dw-ai-orb {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 78px;
+  height: 78px;
+  bottom: max(42px, env(safe-area-inset-bottom));
+  right: max(24px, env(safe-area-inset-right));
+  background: radial-gradient(circle, #0c2145, #051327ed 67%, #061429);
+  border: 1px solid #77e4ff55;
+  animation: none;
+  box-shadow:
+    0 0 32px #39c9ff38,
+    inset 0 0 15px #2d86aa3d;
+}
+.world button.dw-ai-orb:hover {
+  box-shadow: 0 0 30px #00c8ff66;
+}
+.world .bruno-orb {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  display: block;
+}
+.bruno-caption {
+  position: absolute;
+  top: calc(100% + 5px);
+  font: 700 10px/1.4 system-ui;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  text-shadow: 0 2px 4px #000;
+}
+.dw-ai-title-wrap .bruno-orb {
+  width: 39px;
+  height: 39px;
+  flex: none;
+}
+.world .dw-ai-title-wrap h2 {
+  font-size: 15px;
+  letter-spacing: 0.16em;
+  color: #e8faff;
+  line-height: 1.25;
+}
+.world .dw-ai-title-wrap small {
+  font-size: 11px;
+  line-height: 1.3;
+}
+.world .dw-ai-window {
+  background: linear-gradient(155deg, #0b2135ee, #060e1df2);
+  border-color: #69c8ee55;
+}
+.world .dw-ai-header {
+  padding: 10px 13px;
+}
+.world .dw-ai-controls {
+  gap: 4px;
+}
+.world .dw-ai-icon-btn {
+  font: 14px/1 system-ui;
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+}
+.world .dw-ai-messages {
+  min-height: 0;
+}
+.world .dw-ai-welcome {
+  padding: 14px;
+  background: linear-gradient(155deg, #122842a8, #0c182d99);
+}
+.world .dw-ai-welcome p {
+  font-size: 13px;
+  margin-bottom: 6px;
+  color: #d6e8f4;
+}
+.world .dw-ai-welcome strong {
+  font-size: 15px;
+  color: #f4fbff;
+}
+.world .dw-ai-welcome p.bruno-hint {
+  font-size: 11.5px;
+  color: #a4bbd2;
+}
+.world button.dw-ai-sug-card {
+  background: #19324c99;
+  border: 1px solid #76acd838;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.world button.dw-ai-sug-card:hover,
+.world .bruno-tools button:hover {
+  border-color: #64e3ffb5;
+  background: #143a50;
+}
+.bruno-tools {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid #6ebeff24;
+}
+.world .bruno-tools button,
+.world .bruno-camera button,
+.world .dw-ai-composer-tools button {
+  background: #0f263c;
+  color: #cee2f6;
+  border: 1px solid #87caec40;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  border-radius: 8px;
+  padding: 7px;
+  min-height: 30px;
+}
+.world .bruno-tools button {
+  flex: 1 1 auto;
+}
+.world .bruno-tools button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.world .bruno-tools button[aria-pressed="true"],
+.world .dw-ai-composer-tools button.listening {
+  background: #0a423e;
+  border-color: #4de3b4;
+  color: #94ffdd;
+}
+.world .dw-ai-composer-tools,
+.world .dw-ai-composer-tools > div {
+  flex-wrap: wrap;
+}
+.world .dw-ai-send-btn {
+  background: #76e5ff;
+  color: #042238;
+  font-size: 13px;
+  font-weight: 700;
+}
+.world .dw-ai-window button:focus-visible,
+.world .bruno-camera button:focus-visible,
+.world .dw-ai-orb:focus-visible {
+  outline: 2px solid #aff5ff;
+  outline-offset: 2px;
+}
+.bruno-camera {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  z-index: 118;
+  border: 1px solid #73ebcb72;
+  background: #09192df5;
+  padding: 9px 12px;
+  border-radius: 15px;
+  box-shadow: 0 5px 20px #0005;
+  color: #75ffd4;
+  font-size: 12px;
+  max-width: 96vw;
+}
+.bruno-camera small {
+  display: block;
+  font-size: 11px;
+}
+.world .bruno-camera button {
+  white-space: nowrap;
+}
+.bruno-cursor {
+  position: fixed;
+  width: 32px;
+  height: 32px;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  z-index: 122;
+  border-radius: 50%;
+  box-shadow: 0 0 12px #000;
+}
+.bruno-cursor::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: radial-gradient(#fff 0 2px, #071d3866 3px);
+  border: 1px solid #143148;
+}
+.world .dw-ai-window.minimized {
+  top: auto !important;
+  bottom: 12px;
+  right: 12px !important;
+  left: auto !important;
+  width: min(380px, 96vw) !important;
+  height: 62px !important;
+}
+.world .dw-ai-window.minimized .dw-ai-controls button:nth-child(-n + 3) {
+  display: none;
+}
+@media (max-width: 900px) {
+  .world button.dw-ai-orb {
+    width: 62px;
+    height: 62px;
+    right: 16px;
+    bottom: 49px;
+  }
+  .bruno-camera {
+    top: 68px;
+    width: max-content;
+    padding: 7px 10px;
+  }
+  .world .dw-ai-title-wrap small {
+    font-size: 10px;
+  }
+  .world .dw-ai-header {
+    padding: 9px;
+    gap: 3px;
+  }
+  .world .dw-ai-controls {
+    gap: 3px;
+  }
+  .world .bruno-tools {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+  .world .bruno-tools button,
+  .world .dw-ai-composer-tools button {
+    font-size: 11.5px;
+    padding: 6px;
+  }
+}
+@media (max-width: 370px) {
+  .world .dw-ai-title-wrap .bruno-orb {
+    width: 26px;
+    height: 26px;
+  }
+  .world .dw-ai-title-wrap small {
+    max-width: 70px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .world .dw-ai-controls button {
+    width: 24px;
+  }
+}
+@media (max-height: 550px) {
+  .world .dw-ai-window:not(.minimized) {
+    height: calc(100dvh - 12px) !important;
+    max-height: calc(100dvh - 12px);
+    min-height: 0;
+    top: 6px !important;
+    overflow: auto;
+  }
+  .world .dw-ai-messages {
+    min-height: 110px;
+  }
+  .bruno-camera {
+    top: 4px;
+    right: 5px;
+    left: auto;
+    transform: none;
+  }
+}
+.world .world-footer .hint {
+  margin-right: 111px;
+}
+.world:has(.world-menu) .dw-ai-orb {
+  display: none;
+}
+.world .geo-controls {
+  bottom: 144px;
+}
+.world .dw-ai-window .dw-ai-msg-tools button,
+.world .dw-ai-window .dw-ai-action-chip {
+  font-size: 12px;
+}
+.world .dw-ai-window.minimized .dw-ai-title-wrap small {
+  white-space: nowrap;
+}
+@media (max-width: 740px) {
+  .world .world-footer .hint {
+    display: none;
+  }
+}
+@media (min-width: 950px) {
+  body:has(.dw-ai-window:not(.minimized)) .incident-panel {
+    right: auto;
+    left: 18px;
+  }
+}

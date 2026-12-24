@@ -44,6 +44,11 @@ describe("Global screening & CDM audit regressions", () => {
     expect(hit.min_separation_km).toBeLessThanOrEqual(1.85);
     expect(hit.tca_offset_s).toBeGreaterThanOrEqual(475);
     expect(hit.tca_offset_s).toBeLessThanOrEqual(490);
+    const startUtc = "2026-12-11T05:01:48.446Z";
+    const repeat = await executeGlobalScreeningCore({startUtc, rows:[r0,r1], windowMinutes:120, thresholdKm:20});
+    expect(repeat!.encounters.map(e=>Math.round(e.tca_offset_s)).sort((a,b)=>a-b)).toEqual([482,3360,6244]);
+    const sustained = await executeGlobalScreeningCore({startUtc, rows:[r0,{...r1,INCLINATION:52,MEAN_ANOMALY:330.01}], windowMinutes:15, thresholdKm:5});
+    expect(sustained!.encounters).toHaveLength(1);
   });
 
   it("supports cooperative cancellation cleanly", async () => {

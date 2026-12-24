@@ -20,16 +20,10 @@ import type {
 import type { Satellite } from "../engine/world";
 import "../styles/ai.css";
 
-interface SpeechRecLike {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  start: () => void;
-  stop: () => void;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-}
+import { BrunoOrb, tones, type OrbPhase } from "./BrunoOrb";
+import { useBrunoVoice, useHands, type AlertTone } from "./useBruno";
+import { command, localAction, type GlobeControl } from "../engine/bruno";
+import "../styles/bruno.css";
 
 const WELCOME_SUGGESTIONS: Array<{ label: string; prompt: string }> = [
   { label: "Explore a satellite", prompt: "Show me the International Space Station" },
@@ -166,6 +160,8 @@ function RichBlockView({ block }: { block: AIRichBlock }) {
 }
 
 export interface DebrisWatchAIProps {
+  controls:GlobeControl;
+  alarm:AlertTone|null;
   open: boolean;
   setOpen: (v: boolean) => void;
   selectedSatellite: AISelectedSatelliteContext | null;
@@ -178,6 +174,7 @@ export interface DebrisWatchAIProps {
 }
 
 export function DebrisWatchAI({
+  controls,alarm,
   open,
   setOpen,
   selectedSatellite,
@@ -212,12 +209,11 @@ export function DebrisWatchAI({
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 424, h: 520 });
   const [attachment, setAttachment] = useState<AIUploadedAttachment | null>(null);
   const [externalUploadConsent, setExternalUploadConsent] = useState(false);
-  const [voiceOutputOn, setVoiceOutputOn] = useState(false);
-  const [listening, setListening] = useState(false);
+
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
-  const recRef = useRef<SpeechRecLike | null>(null);
+
   const endRef = useRef<HTMLDivElement>(null);
   const lastExtIdRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -247,59 +243,18 @@ export function DebrisWatchAI({
     }
   });
 
-  function speakText(text: string) {
-    if (!voiceOutputOn || typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const plain = text.replace(/\*\*|`/g, "");
-      const u = new SpeechSynthesisUtterance(plain);
-      u.lang = language === "te" ? "te-IN" : language === "hi" ? "hi-IN" : "en-US";
-      window.speechSynthesis.speak(u);
-    } catch {
-      // TTS blocked
-    }
-  }
-
-  function stopSpeaking() {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-  }
-
-  function toggleMicrophone() {
-    if (listening) {
-      recRef.current?.stop();
-      setListening(false);
+  const hands=useHands(open,controls,setStatusNotice);
+  const voice=useBrunoVoice(open, language, streaming, alarm, phrase=>{
+    if(attachment || input.trim()){
+      setStatusNotice("Finish or clear the draft before sending a voice command.");
       return;
     }
-    const SR = (window as unknown as { SpeechRecognition?: new () => SpeechRecLike; webkitSpeechRecognition?: new () => SpeechRecLike }).SpeechRecognition
-      || (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecLike }).webkitSpeechRecognition;
-    if (!SR) {
-      setStatusNotice("Speech recognition unavailable in this browser — use text input.");
-      return;
-    }
-    try {
-      const rec = new SR();
-      rec.lang = language === "te" ? "te-IN" : language === "hi" ? "hi-IN" : "en-US";
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      rec.onresult = (ev) => {
-        const transcript = ev.results?.[0]?.[0]?.transcript;
-        if (transcript) setInput(transcript);
-      };
-      rec.onerror = () => {
-        setStatusNotice("Microphone permission denied or unavailable.");
-        setListening(false);
-      };
-      rec.onend = () => setListening(false);
-      recRef.current = rec;
-      rec.start();
-      setListening(true);
-      setStatusNotice(null);
-    } catch {
-      setStatusNotice("Microphone activation requires user permission.");
-    }
-  }
+    setMinimized(false);
+    void submitMessage(phrase);
+  },setStatusNotice);
+  const phase:OrbPhase = alarm?.level === "Critical" ? "Critical" :
+    voice.speaking ? "Speaking" : streaming ? "Analysing" :
+    voice.listening ? "Listening" : alarm?.level ?? "Ready";
 
   function exportConversationReport() {
     downloadReportFile(
@@ -330,7 +285,8 @@ export function DebrisWatchAI({
 
   async function submitMessage(rawText?: string) {
     const text = (rawText ?? input).trim();
-    if (!text && !attachment) return;
+    if ((!text && !attachment) || streaming) return;
+    voice.stopSpeaking();
     const userMsgText = text || `Analyse uploaded file: ${attachment?.filename}`;
     const userItem: ChatMessageItem = {
       id: `u-${Date.now()}`,
@@ -346,6 +302,18 @@ export function DebrisWatchAI({
       content: "Thinking with DebrisWatch orbital tools…",
       timestampUtc: new Date().toISOString(),
     };
+    const local=attachment ? null : command(text);
+    if(local){
+      const reply=localAction(local,controls,catalogRows,!!selectedSatellite,language,exportConversationReport,()=>{
+        onExecuteCommand({command:"toggle_point_nemo",params:{visible:true}});
+        onExecuteCommand({command:"fly_to_location",params:{lat:-48.8767,lon:-123.39,alt_m:2600000}});
+      });
+      setMessages(prev=>[...prev,userItem,{...asstPlaceholder,content:reply}]);
+      setInput("");setStatusNotice(null);setShowHistory(false);
+      if(local==="screen"||local==="alerts"||local==="demo8")setMinimized(true);
+      voice.speak(reply);
+      return;
+    }
     const usedAttachment = attachment;
     const usedConsent = externalUploadConsent;
     setMessages((prev) => [...prev, userItem, asstPlaceholder]);
@@ -389,9 +357,13 @@ export function DebrisWatchAI({
         }));
       }
       for (const cmd of resp.commands) {
-        onExecuteCommand(cmd);
+        if(cmd.command==="generate_report")exportConversationReport();
+        else {
+          if(["open_global_screening","open_launch_monitor"].includes(cmd.command))setMinimized(true);
+          onExecuteCommand(cmd);
+        }
       }
-      speakText(resp.reply);
+      voice.speak(resp.reply);
     } catch (err) {
       if (!ac.signal.aborted) {
         setMessages((prev) =>
@@ -403,8 +375,7 @@ export function DebrisWatchAI({
         );
       }
     } finally {
-      setStreaming(false);
-      abortRef.current = null;
+      if(abortRef.current===ac){setStreaming(false);abortRef.current=null;}
     }
   }
 
@@ -494,24 +465,25 @@ export function DebrisWatchAI({
 
   return (
     <>
+      {hands.enabled && <div className="bruno-camera" role="status">
+        <span><b>Camera · {hands.status}</b><small>Pinch to rotate · Two pinches to zoom · Point and hold to pin</small></span>
+        <button type="button" onClick={hands.toggle}>Stop camera</button>
+      </div>}
+      {hands.cursor && <div aria-hidden className="bruno-cursor" style={{left:hands.cursor.x,top:hands.cursor.y,
+        background:"conic-gradient(#67edff "+hands.cursor.progress*360+"deg, #ffffff36 0)"}}/>}
       {!open && (
         <button
           type="button"
           className="dw-ai-orb"
           aria-label="Ask DebrisWatch AI"
-          title="Ask DebrisWatch AI"
+          title={"BRUNO · "+phase+" · Ask DebrisWatch AI"}
           onClick={() => {
             setOpen(true);
             setMinimized(false);
           }}
         >
-          <span className="dw-ai-orb-ring" aria-hidden="true" />
-          <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-            <circle cx="12" cy="12" r="3.4" stroke="#00e5ff" />
-            <ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(-24 12 12)" stroke="#398bff" />
-            <ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(24 12 12)" stroke="#a78bfa" />
-          </svg>
-          <span className="dw-ai-orb-badge" aria-hidden="true" />
+          <BrunoOrb phase={phase}/>
+          <span className="bruno-caption" style={{color:tones[phase]}}>{phase==="Ready"?"BRUNO":phase}</span>
         </button>
       )}
 
@@ -526,10 +498,10 @@ export function DebrisWatchAI({
         >
           <header className="dw-ai-header" onPointerDown={startDrag}>
             <div className="dw-ai-title-wrap">
-              <span className={"dw-ai-title-dot " + statusTone} aria-hidden="true" />
+              <BrunoOrb phase={phase}/>
               <div>
-                <h2>DebrisWatch AI</h2>
-                <small>Your Intelligent Space Situational Awareness Agent</small>
+                <h2>BRUNO</h2>
+                <small role="status" style={{color:tones[phase]}}>{voice.armed?"Say your command":phase==="Ready"?"Mission assistant":phase}</small>
               </div>
             </div>
             <div className="dw-ai-controls" onPointerDown={(e) => e.stopPropagation()}>
@@ -562,14 +534,21 @@ export function DebrisWatchAI({
                   <button
                     className="dw-ai-icon-btn"
                     style={{ width: "auto", padding: "0 6px", fontSize: 11 }}
-                    onClick={() => { setVoiceOutputOn((v) => !v); if (voiceOutputOn) stopSpeaking(); }}
+                    onClick={voice.toggleReply} aria-pressed={voice.readReplies} aria-label="Speak replies"
                     title="Toggle voice speech output"
                   >
-                    {voiceOutputOn ? "🔊" : "🔇"}
+                    {voice.readReplies ? "🔊" : "🔇"}
                   </button>
                 </div>
               </div>
 
+              <div className="bruno-tools">
+                <button disabled={!controls.available} aria-pressed={hands.enabled}
+                  onClick={hands.toggle} title="Use this device’s camera for gestures">{hands.enabled?"Stop hands":"Hand control"}</button>
+                <button aria-pressed={voice.mic==="wake"} onClick={()=>voice.toggle("wake")}>
+                  {voice.mic==="wake"?"Stop wake mic":"Hey Bruno"}</button>
+                <button aria-pressed={voice.announce} onClick={voice.toggleAlerts}>Spoken alerts</button>
+              </div>
               {selectedSatellite && (
                 <div className="dw-ai-context-chip" role="status">
                   <span>
@@ -600,9 +579,9 @@ export function DebrisWatchAI({
                 <div className="dw-ai-messages">
                   {messages.length === 0 && (
                     <div className="dw-ai-welcome">
-                      <p>Hello, I&apos;m <strong>DebrisWatch AI</strong>.</p>
-                      <p>I can help you explore satellites, investigate emergencies, analyse satellite imagery and simulate orbital events.</p>
-                      <p>What would you like to explore?</p>
+                      <p><strong>What would you like to explore?</strong></p>
+                      <p>Try “Track the ISS”, then “Show its trajectory”.</p>
+                      <p className="bruno-hint">Hand control uses your camera locally. Hey Bruno keeps the mic on for wake phrases. Your browser may use online speech recognition.</p>
                       <div className="dw-ai-suggestions-grid">
                         {WELCOME_SUGGESTIONS.map((s) => (
                           <button key={s.label} className="dw-ai-sug-card" onClick={() => void submitMessage(s.prompt)}>
@@ -725,11 +704,11 @@ export function DebrisWatchAI({
                     <button type="button" onClick={() => fileInputRef.current?.click()} title="Upload satellite image or file">
                       📎 Image/File
                     </button>
-                    <button type="button" className={listening ? "listening" : ""} onClick={toggleMicrophone} title="Voice input (English / Telugu / Hindi)">
-                      {listening ? "● Listening…" : "🎤 Voice"}
+                    <button type="button" className={voice.listening ? "listening" : ""} disabled={streaming} onClick={()=>voice.toggle("once")} title="Speak and send one command (English / Telugu / Hindi)">
+                      {voice.mic==="once" ? "Stop mic" : "Voice"}
                     </button>
-                    {voiceOutputOn && (
-                      <button type="button" onClick={stopSpeaking}>Stop Voice</button>
+                    {voice.speaking && (
+                      <button type="button" onClick={voice.stopSpeaking}>Stop Voice</button>
                     )}
                   </div>
                   <button type="button" onClick={exportConversationReport}>Export PDF</button>

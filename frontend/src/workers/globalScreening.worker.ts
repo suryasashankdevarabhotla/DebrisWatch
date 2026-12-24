@@ -507,7 +507,7 @@ export async function executeGlobalScreeningCore(opts: ScreeningCoreOptions): Pr
   opts.onProgress?.(88, `Refining ${candidateSteps.size} candidate pairs...`);
   await yieldTurn();
 
-  // Deduplicate encounters by (pair, 15-second TCA bucket) preserving all distinct passes!
+  // Keep one minimum per pair and continuous in-band pass.
   const encountersByKey = new Map<string, WorkerEncounter>();
   let totalCandidateIntervals = 0;
   let refinedCount = 0;
@@ -569,10 +569,17 @@ export async function executeGlobalScreeningCore(opts: ScreeningCoreOptions): Pr
         if (ref.distKm <= opts.thresholdKm) candidates.push(ref);
       }
 
-      for (const c of candidates) {
-        const dedupKey = `${pairA}:${pairB}:${Math.round(c.tS / 15)}`;
+      // Do not turn overlapping refinement brackets into separate alerts.
+      // An intervening out-of-band sample starts another pass.
+      let sampleIndex = 0, segment = -1;
+      for (const c of candidates.sort((a,b) => a.tS - b.tS)) {
+        while (sampleIndex < nSub && subTs[sampleIndex] < c.tS) {
+          if (subDs[sampleIndex] > opts.thresholdKm) segment = sampleIndex;
+          sampleIndex++;
+        }
+        const dedupKey = [pairA, pairB, loK, segment].join(":");
         const prev = encountersByKey.get(dedupKey);
-        if (prev && prev.min_separation_km <= c.distKm) continue;
+        if (prev && prev.min_separation_km <= Math.round(c.distKm * 10000) / 10000) continue;
         const tcaIso = new Date(refMs + c.tS * 1000).toISOString().replace(".000Z", "Z");
         encountersByKey.set(dedupKey, {
           event_id: `global-${pairA}-${pairB}-${tcaIso}`,

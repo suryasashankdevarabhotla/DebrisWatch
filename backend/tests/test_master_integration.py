@@ -220,6 +220,11 @@ def test_calsphere_90000_90001_regression_python() -> None:
     assert {hit.norad_a, hit.norad_b} == {90000, 90001}
     assert 1.5 <= hit.min_separation_km <= 1.85
     assert 475.0 <= hit.tca_offset_s <= 490.0
+    start = "2026-12-11T05:01:48.446Z"
+    repeat = screen_omm_records_direct([r0, r1], start, 120, 20)
+    assert sorted(round(e.tca_offset_s) for e in repeat.encounters) == [482, 3360, 6244]
+    near = {**r1, "INCLINATION": 52.0, "MEAN_ANOMALY": 330.01}
+    assert len(screen_omm_records_direct([r0, near], start, 15, 5).encounters) == 1
 
 
 def test_esa_kelvins_csv_validator_event_time_split() -> None:

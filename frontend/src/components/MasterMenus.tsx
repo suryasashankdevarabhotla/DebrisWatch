@@ -81,7 +81,7 @@ export function GroupedOptionsMenu({
             style={{ background: "linear-gradient(135deg, rgba(0,229,255,0.28), rgba(167,139,250,0.28))", borderColor: "rgba(0,229,255,0.55)" }}
             onClick={() => { openAI(); closeMenu(); }}
           >
-            AI Assistant · DebrisWatch AI <span>✦</span>
+            AI Assistant · BRUNO <span>✦</span>
           </button>
         )}
         <button className="action" onClick={() => navigate("Hackathon demos")}>

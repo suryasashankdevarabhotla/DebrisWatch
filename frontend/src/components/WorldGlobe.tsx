@@ -29,6 +29,8 @@ import {
   ReportsHubPanel,
   UncertaintyPanel,
 } from "./MasterMenus";
+import type { GlobeControl } from "../engine/bruno";
+import type { AlertTone } from "./useBruno";
 import { DebrisWatchAI } from "./DebrisWatchAI";
 import { SatelliteAlertsWindow } from "./SatelliteAlertsWindow";
 import { fetchEmergencyInvestigation } from "../engine/aiClient";
@@ -183,7 +185,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
           setHover(null);
         }
       }
-      if (e.key === "/" && !(e.target instanceof HTMLInputElement)) {
+      if (e.key === "/" && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
         e.preventDefault();
         setPage("Find a satellite");
       }
@@ -505,7 +507,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
       void fetchEmergencyInvestigation("collision_critical").then((inv) => {
         if (inv) setAlertsWinInv(inv);
       });
-      queueAIPrompt("Which satellite is currently at the highest predicted collision risk?");
+      queueAIPrompt("Demo 9: highest predicted collision risk in the fictional exercise");
     }
   }
 
@@ -550,11 +552,9 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
     } else if (cmd.command === "open_alerts_window") {
       if (p.investigation) {
         setAlertsWinInv(p.investigation as AIEmergencyInvestigation);
-      } else {
-        void fetchEmergencyInvestigation("battery_thermal").then((inv) => {
-          if (inv) setAlertsWinInv(inv);
-        });
-      }
+      } else if (p.demo === "battery") {
+        void runHackathonDemo("demo-8");
+      } else { alerts(); }
     } else if (cmd.command === "open_launch_monitor") {
       void runHackathonDemo("demo-4");
     } else if (cmd.command === "open_global_screening") {
@@ -620,10 +620,12 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
         selectionIndicator: false,
         infoBox: false,
         fullscreenButton: false,
+        showRenderLoopErrors: false,
         requestRenderMode: true,
         maximumRenderTimeChange: Infinity,
       });
     } catch {
+      host.current?.replaceChildren();
       setWebgl(false);
       return;
     }
@@ -931,6 +933,48 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
     dialog(which);
   }
   const alarmCount = items.length;
+  const top = items[0];
+  const demoNotice = top?.health?.r.norad_id === 0;
+  const trigger = top?.health?.metrics.find(m=>m.violated || m.projected)?.p;
+  const alarm:AlertTone|null = top ? {
+    key:top.key,
+    level:demoNotice ? "Simulation" : top.priority <= 2 ? "Critical" : "Warning",
+    en:demoNotice ? "Simulation. Check the battery exercise." :
+      top.health ? "Health alert for NORAD " + top.health.r.norad_id + ". Review the dashboard." :
+      top.approach ? "Predicted close approach. Review the dashboard." : "Monitoring service warning. Check data sources.",
+    te:demoNotice ? "అనుకరణ. బ్యాటరీ హెచ్చరిక చూడండి." : "హెచ్చరిక. డాష్‌బోర్డ్ చూడండి.",
+    hi:demoNotice ? "अभ्यास। बैटरी की चेतावनी देखें।" : "चेतावनी। डैशबोर्ड देखें।",
+  } : alertsWinInv?.is_simulation ? {
+    key: alertsWinInv.investigation_id, level:"Simulation",
+    en:"Simulated incident. Review the exercise.",te:"అనుకరణ వివరాలు చూడండి.",hi:"अभ्यास का विवरण देखें।"
+  } : null;
+  const controls:GlobeControl = {
+    available: webgl && ready,
+    move:(theta,phi,zoom)=>{
+      const v=viewer.current;
+      if(!v || v.isDestroyed() || document.querySelector("dialog[open]"))return;
+      const cam=v.camera;
+      cam.cancelFlight();
+      home.current=false;
+      const h=cam.positionCartographic.height;
+      const gain=Math.max(.00001,Math.min(1,h/8000000));
+      if(theta) cam.rotateRight(Math.max(-.12,Math.min(.12,-theta))*gain);
+      if(phi) cam.rotateUp(Math.max(-.12,Math.min(.12,phi))*gain);
+      if(zoom!==1) cam.zoomIn(h-Math.min(150000000,Math.max(150,h*zoom)));
+      v.scene.requestRender();
+    },
+    pick:(x,y)=>{
+      const v=viewer.current;
+      if(!v || v.isDestroyed() || document.elementFromPoint(x,y)!==v.canvas)return false;
+      const bounds=v.canvas.getBoundingClientRect();
+      const i=v.scene.pick(new C.Cartesian2(x-bounds.left,y-bounds.top),15,15)?.id;
+      if(!Number.isInteger(i)||!catalog?.rows[i])return false;
+      setHover(null);pin(i);setPaths(true);setAiContextDismissed(false);return true;
+    },
+    reset, showAlerts:()=>alerts(), screen:()=>setPage("Global screening"),
+    demo:id=>void runHackathonDemo(id),focus:n=>{setAiContextDismissed(false);focusNoradId(n)},
+    trajectory:()=>setPaths(true),
+  };
   return (
     <main className={map.street ? "world street-active" : "world"}>
       <div
@@ -1579,6 +1623,8 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
         />
       )}
       <DebrisWatchAI
+        controls={controls}
+        alarm={alarm}
         open={aiOpen}
         setOpen={setAiOpen}
         selectedSatellite={
@@ -1610,7 +1656,16 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
             : null
         }
         onClearSelectedSatellite={() => setAiContextDismissed(true)}
-        activeAlert={alertsWinInv ? ({ ...alertsWinInv } as unknown as Record<string, unknown>) : null}
+        activeAlert={top?.health && !demoNotice ? {
+          health_alert_id:top.health.r.incident_id || top.key,
+          norad_id:top.health.r.norad_id, satellite_name:"NORAD "+top.health.r.norad_id,
+          source:top.health.r.source, issue:top.health.r.issue, observation_utc:top.health.r.observed,
+          expires_utc:top.health.r.expires, operator_cause:top.health.r.cause,
+          parameter_name:trigger?.name, measured_value:trigger?.value,
+          unit:trigger?.unit, permitted_max:trigger?.upper,
+          permitted_min:trigger?.lower, is_test_simulated:false,
+          damage_status:top.health.r.damage_status ?? "unknown"
+        } : null}
         activeScanSummary={
           screeningReport
             ? {

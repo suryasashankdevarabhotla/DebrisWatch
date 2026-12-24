@@ -43,8 +43,8 @@ def test_ai_status_never_exposes_secrets() -> None:
 
 
 def test_ai_chat_demo9_risk_avoidance_and_degraded_tracking() -> None:
-    # Step 1: Highest predicted risk
-    r1 = client.post("/api/v1/ai/chat", json={"message": "Which satellite is currently at the highest predicted collision risk?"})
+    # Require an explicit simulation request before opening a fictional alert.
+    r1 = client.post("/api/v1/ai/chat", json={"message": "Demo 9: highest predicted collision risk"})
     assert r1.status_code == 200
     b1 = r1.json()
     assert "runEncounterSimulation" in [t["tool_name"] for t in b1["tools_executed"]]
@@ -253,3 +253,12 @@ def test_ai_approaching_it_compare_two_sats_and_custom_alert() -> None:
     assert r_hist_fu.status_code == 200
     assert any(t["tool_name"] == "getActiveAlerts" for t in r_hist_fu.json()["tools_executed"])
     assert "25544" in r_hist_fu.json()["reply"]
+
+def test_live_question_cannot_trigger_demo_alert():
+    body = client.post("/api/v1/ai/chat", json={
+        "message":"Which satellite is currently at the highest predicted collision risk?",
+        "simulation_clock_utc":"2026-12-24T05:00:00Z",
+    }).json()
+    assert "expired" in body["reply"] and "Pc unavailable" in body["reply"]
+    assert not body["commands"]
+    assert "runEncounterSimulation" not in [x["tool_name"] for x in body["tools_executed"]]
