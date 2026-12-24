@@ -84,3 +84,66 @@ describe("BRUNO hand controls with synthetic landmarks", () => {
     expect(callbacks.onPoint).toHaveBeenLastCalledWith(null);
   });
 });
+
+describe("BRUNO low-latency tracking", () => {
+  const pose = (x: number) => {
+    const p = Array.from({ length: 21 }, () => ({ x, y: 0.5, z: 0, visibility: 1 }));
+    p[0].y = 0.8;
+    p[8].y = 0.28;
+    p[4].y = 0.29;
+    return p;
+  };
+  const callbacks = () => ({
+    onPoint: vi.fn(), onStatus: vi.fn(), onZoom: vi.fn(),
+    onRotate: vi.fn(), onFailure: vi.fn(),
+  });
+
+  it("damps small movements but follows a fast drag on the first update", () => {
+    function response(delta: number) {
+      const cb = callbacks();
+      const tracker = new HandTracker({} as HTMLVideoElement, cb);
+      tracker["processHands"]([pose(0.5)], ["Left"]);
+      tracker["processHands"]([pose(0.5 + delta)], ["Left"]);
+      return Math.abs(cb.onRotate.mock.calls[0][0]) / (delta * 5);
+    }
+    expect(response(0.001)).toBeLessThan(0.4);
+    expect(response(0.05)).toBeGreaterThan(0.8);
+  });
+
+  it("does not jump after tracking is lost or a different hand takes over", () => {
+    const cb = callbacks();
+    const tracker = new HandTracker({} as HTMLVideoElement, cb);
+    tracker["processHands"]([pose(0.1)], ["Left"]);
+    tracker["processHands"]([], []);
+    tracker["processHands"]([pose(0.9)], ["Left"]);
+    tracker["processHands"]([pose(0.2)], ["Right"]);
+    expect(cb.onRotate).not.toHaveBeenCalled();
+  });
+
+  it("drops frames while the detector is busy and cancels capture on stop", async () => {
+    const cancel = vi.fn(), terminate = vi.fn(), postMessage = vi.fn();
+    const video = {
+      readyState: 4, currentTime: 1, requestVideoFrameCallback: () => 12,
+      cancelVideoFrameCallback: cancel,
+    };
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("VideoFrame", class { close() {} });
+    try {
+      const tracker = new HandTracker(video as unknown as HTMLVideoElement, callbacks());
+      tracker["running"] = true;
+      tracker["worker"] = { postMessage, terminate } as unknown as Worker;
+      tracker["loop"]();
+      video.currentTime = 2;
+      tracker["loop"]();
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      tracker.stop();
+      expect(cancel).toHaveBeenCalledWith(12);
+      expect(terminate).toHaveBeenCalledOnce();
+      tracker["loop"]();
+      expect(postMessage).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

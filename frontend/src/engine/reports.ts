@@ -18,7 +18,8 @@ export type ReportKind =
   | "recovery_search"
   | "imagery_analysis"
   | "conversation_summary"
-  | "emergency_investigation";
+  | "emergency_investigation"
+  | "camera_diagnostics";
 
 export interface ReportMetadata {
   generatedUtc: string;

@@ -33,6 +33,7 @@ import type { GlobeControl } from "../engine/bruno";
 import type { AlertTone } from "./useBruno";
 import { DebrisWatchAI } from "./DebrisWatchAI";
 import { SatelliteAlertsWindow } from "./SatelliteAlertsWindow";
+import { CameraDiagnosticsModal } from "./CameraDiagnosticsModal";
 import { fetchEmergencyInvestigation } from "../engine/aiClient";
 import type {
   AIClientCommand,
@@ -68,7 +69,9 @@ import {
 import { HealthReport } from "./HealthAlerts";
 import { useIncidents } from "./IncidentMonitor";
 import { eventKey } from "../engine/incidents";
-import { MissionCard } from "./MissionCard";
+import { GlobeTargets } from "../engine/globeTargets";
+import { encounterSummary } from "../engine/selectedObject";
+import { MissionCard, missionSummary } from "./MissionCard";
 import { json2satrec, propagate, eciToEcf, gstime } from "satellite.js";
 import "../styles/world.css";
 import { ImpactEstimate } from "./ImpactEstimate";
@@ -234,7 +237,14 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [query, setQuery] = useState(""),
-    [pinned, pin] = useState<number | null>(null);
+    [pinned, setPinned] = useState<number | null>(null);
+  const [cardHidden, setCardHidden] = useState(false);
+  const [showCameraDiag, setShowCameraDiag] = useState(false);
+  const handTargets = useMemo(() => new GlobeTargets(), []);
+  function pin(index: number | null) {
+    setCardHidden(false);
+    setPinned(index);
+  }
   const [hover, setHover] = useState<number | null>(null);
   const [frame, setFrame] = useState<Frame | null>(null),
     [webgl, setWebgl] = useState(true);
@@ -948,11 +958,16 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
     key: alertsWinInv.investigation_id, level:"Simulation",
     en:"Simulated incident. Review the exercise.",te:"అనుకరణ వివరాలు చూడండి.",hi:"अभ्यास का विवरण देखें।"
   } : null;
+  const selectedId = Number(sat?.NORAD_CAT_ID);
+  const healthCase = cases.find(c => c.r.norad_id === selectedId);
+  const health = healthCase?.r.issue || (connected ? "No current issue reported" : "Unknown · operator feed offline");
+  const encounter = useMemo(() => pinned === null ? "" :
+    encounterSummary(selectedId, events, current), [selectedId, pinned, events, current]);
   const controls:GlobeControl = {
     available: webgl && ready,
     move:(theta,phi,zoom)=>{
       const v=viewer.current;
-      if(!v || v.isDestroyed() || document.querySelector("dialog[open]"))return;
+      if(!v || v.isDestroyed() || page || document.querySelector("dialog[open]"))return;
       const cam=v.camera;
       cam.cancelFlight();
       home.current=false;
@@ -963,13 +978,47 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
       if(zoom!==1) cam.zoomIn(h-Math.min(150000000,Math.max(150,h*zoom)));
       v.scene.requestRender();
     },
-    pick:(x,y)=>{
-      const v=viewer.current;
-      if(!v || v.isDestroyed() || document.elementFromPoint(x,y)!==v.canvas)return false;
-      const bounds=v.canvas.getBoundingClientRect();
-      const i=v.scene.pick(new C.Cartesian2(x-bounds.left,y-bounds.top),15,15)?.id;
-      if(!Number.isInteger(i)||!catalog?.rows[i])return false;
-      setHover(null);pin(i);setPaths(true);setAiContextDismissed(false);return true;
+    nearby:p=>{
+      const v = viewer.current;
+      if (!v || v.isDestroyed() || !frame || !catalog || page ||
+          document.querySelector("dialog[open]")) return [];
+      return handTargets.near(v, frame, catalog.rows, ids, selected, p);
+    },
+    pick:target=>{
+      const i = target.index;
+      if (Number(catalog?.rows[i]?.NORAD_CAT_ID) !== target.id ||
+          !controls.nearby(target).some(t => t.id === target.id && t.index === i)) return false;
+      setHover(null);
+      pin(i);
+      setPaths(true);
+      setAiContextDismissed(false);
+      return true;
+    },
+    gesture:action=>{
+      if (page || document.querySelector("dialog[open]")) return "Close the panel first";
+      if (action === "reset") { reset(); return "Whole Earth"; }
+      if (action === "clear") { pin(null); setHover(null); return "Selection cleared"; }
+      if (pinned === null || !sat) return "Point to select a satellite first";
+      if (action === "hide") { setCardHidden(true); return "Card hidden · selection kept"; }
+      if (action === "open") {
+        setCardHidden(false);
+        setAiContextDismissed(false);
+        return "Showing " + sat.OBJECT_NAME;
+      }
+      if (!frame || !Number.isFinite(frame.xyz[pinned * 3])) return "Orbit unavailable";
+      setPaths(true);
+      return "30-minute trajectory requested";
+    },
+    selectedAnswer:kind=>{
+      if (pinned === null || !sat) return "Select a satellite first.";
+      const label = sat.OBJECT_NAME + " (NORAD " + sat.NORAD_CAT_ID + "). ";
+      if (kind === "risk") return label + encounter;
+      const [role, goal] = missionSummary(sat, ids[pinned], roles[sat.OBJECT_ID] ?? pastRoles[sat.OBJECT_ID]);
+      const altitude = frame && Number.isFinite(frame.xyz[pinned * 3]) ?
+        C.Cartographic.fromCartesian(position(frame.xyz, pinned * 3)).height / 1000 : null;
+      return label + (ids[pinned] === "inactive" ? "Listed inactive. Former mission. " : "") +
+        role + ". " + goal + (altitude === null ? "" : " Predicted altitude " +
+        altitude.toFixed(1) + " km.") + " Health status is " + health;
     },
     reset, showAlerts:()=>alerts(), screen:()=>setPage("Global screening"),
     demo:id=>void runHackathonDemo(id),focus:n=>{setAiContextDismissed(false);focusNoradId(n)},
@@ -980,7 +1029,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
       <div
         ref={host}
         className={
-          pinned !== null && !page ? "world-canvas inspecting" : "world-canvas"
+          pinned !== null && !cardHidden && !page ? "world-canvas inspecting" : "world-canvas"
         }
         aria-label="Interactive satellite globe"
       />
@@ -1049,9 +1098,10 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
             : "Hover to inspect · Click to pin"}
         </span>
       </footer>
-      {active !== null && sat && (
+      {active !== null && !cardHidden && sat && (
         <MissionCard
           key={sat.NORAD_CAT_ID}
+          health={health} encounter={encounter}
           index={active}
           sat={sat}
           frame={frame}
@@ -1201,6 +1251,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
               closeMenu={() => setPage(null)}
               runHackathonDemo={runHackathonDemo}
               openAI={() => setAiOpen(true)}
+              openCameraDiag={() => setShowCameraDiag(true)}
             />
           )}
           {page === "Options" && fullscreenError && (
@@ -1613,7 +1664,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
       {alertsWinInv && (
         <SatelliteAlertsWindow
           investigation={alertsWinInv}
-          hasWindowA={pinned !== null && sat !== null}
+          hasWindowA={!cardHidden && pinned !== null && sat !== null}
           onInvestigateWithAI={(prompt) => queueAIPrompt(prompt)}
           onRunSimulation={() => openLab("replay-2-critical-conjunction")}
           onViewEncounter={() => openLab("replay-2-critical-conjunction")}
@@ -1634,10 +1685,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
                 norad_id: Number(sat.NORAD_CAT_ID),
                 object_id: sat.OBJECT_ID,
                 category: palette[ids[pinned]][0],
-                mission_objective:
-                  roles[sat.OBJECT_ID] || pastRoles[sat.OBJECT_ID]
-                    ? `Catalogue role code: ${roles[sat.OBJECT_ID] ?? pastRoles[sat.OBJECT_ID]}`
-                    : "Mission objective unavailable in local catalogue",
+                mission_objective: missionSummary(sat, ids[pinned], roles[sat.OBJECT_ID] ?? pastRoles[sat.OBJECT_ID])[1],
                 altitude_km:
                   frame && Number.isFinite(frame.xyz[pinned * 3])
                     ? C.Cartographic.fromCartesian(position(frame.xyz, pinned * 3)).height / 1000
@@ -1651,7 +1699,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
                 data_source: "CelesTrak GP Public Catalogue",
                 position_uncertainty_label: "Uncertainty unavailable (public GP/TLE)",
                 velocity_uncertainty_label: "Uncertainty unavailable (public GP/TLE)",
-                health_status: "Unknown (operator telemetry disconnected)",
+                health_status: health,
               } satisfies AISelectedSatelliteContext)
             : null
         }
@@ -1681,6 +1729,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
         catalogRows={catalog?.rows ?? []}
         onExecuteCommand={executeAICommand}
       />
+      {showCameraDiag && <CameraDiagnosticsModal onClose={() => setShowCameraDiag(false)} />}
     </main>
   );
 }

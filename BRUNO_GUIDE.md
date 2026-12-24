@@ -36,7 +36,7 @@ npm.cmd run preview
 | Text | Enter “Track the ISS”, then “Show its trajectory”. Try “Compare ISS and Hubble” with the backend running. |
 | Voice | Press once to speak and send a single request. The speaker button controls reply playback. |
 | Hey Bruno | Opt in to listening while the assistant is open or minimised. Say “Hey Bruno, show whole Earth”. You can also say “Hey Bruno” and give the request within seven seconds. Repeat the wake phrase for each new request. |
-| Hand control | Grant camera access, then minimise chat to uncover the globe. Pinch thumb and index finger on one hand and drag to rotate. Pinch both hands and move them apart or together to zoom. Release the pinch, point with only one index finger and hold the cursor on a visible satellite for about a second to pin it. |
+| Hand control | Grant camera access. Chat minimises automatically to uncover the globe. Pinch thumb and index finger on one hand and drag to rotate. Pinch both hands and move them apart or together to zoom. Release the pinch, point with only one index finger and hold the cursor on a visible satellite for 0.7 seconds to pin it. |
 | Spoken alerts | Opt in to a spoken cue for the top dashboard incident. Repeated identical notices are suppressed for this session. View the dashboard for evidence, source and severity. |
 | Simulation | “Run demo eight” opens a simulated battery exercise. “Run an avoidance simulation” requests fictional Demo 9. Keep the backend running for the full investigation. |
 | Reports | “Export PDF report” requests a local English-friendly chat summary. The existing PDF engine uses limited character support and short excerpts. Keep original chat text for Telugu and Hindi. |
@@ -44,6 +44,51 @@ npm.cmd run preview
 **Language selector.** English, Telugu and Hindi are available. Short examples include “భూమి చూపించు”, “కక్ష్య చూపించు”, “पूरी पृथ्वी दिखाओ” and “अलर्ट दिखाओ”. Some longer tool responses remain in English. Available speech recognition and voices depend on the browser, network and device.
 
 **Orb colours.** Cyan means ready, green listening, violet analysing, white speaking, yellow simulation, orange warning and red critical review. An urgent incident can take precedence over other colours.
+
+## Select a satellite with your hand
+
+1. Open BRUNO. If you want spoken follow-ups, enable **Hey Bruno** first. Select **Hand control** and allow the camera. The camera bar includes a **Gestures** guide and **Stop camera**.
+2. Pinch with both hands, then spread or bring them together to zoom. Release both pinches. Keep just one hand in view and extend its index finger with the other fingers curled.
+3. Aim at a marker. The cursor snaps to the nearest visible marker within 16 screen pixels. A 3× diagram shows nearby markers, the selected name, NORAD ID and the position within the group. Only markers in the selected filters on the visible side of the globe can be picked.
+4. To choose a neighbour, pause briefly until the preview appears, then slide the fingertip sideways a small distance. Each step changes the highlighted object and restarts the timer. In a group of four or more, slide farther to keep cycling automatically. When the desired ID appears, return horizontally to your starting position. Move vertically to leave the group or lower your hand to cancel.
+5. Hold still for 0.7 seconds. The ring fills and the card opens with the predicted trajectory when available. Relax the hand before the next selection.
+
+| Pose | Result |
+|---|---|
+| Pinch one hand and drag | Rotate the globe |
+| Pinch both hands and change their separation | Zoom in or out |
+| Hold up index and middle fingers | Enable the selected object's 30-minute trajectory |
+| Hold a fist | Hide the card and retain the selected satellite |
+| Hold a thumbs-up | Reopen the card |
+| Hold a thumbs-down | Deselect |
+| Hold one open palm with the thumb spread | Return to whole Earth and clear the selection |
+
+Hold card and trajectory poses for roughly half a second. Deselect and reset take 0.85 seconds. The estimated time starts after a pose is recognised. A tracking gap or changed pose interrupts the timer. The camera processes images locally. Mouse and touch remain available.
+
+Try **“Hey Bruno, explain this satellite”** or **“Hey Bruno, check its collision risk”**. These English commands work with the active selection, including when the card is hidden. You can type the same requests without the wake phrase. The risk answer checks the public encounter snapshot for the next 24 hours. It does not perform a new scan. Stale or missing data cannot establish safety. Country, operator and operational status show as unavailable when the source omits them. Catalogue role descriptions and predicted orbits cannot establish physical spacecraft health.
+
+### Preview
+
+These browser screenshots use simulated hand positions on the catalogue globe.
+
+![Desktop satellite preview](docs/Gesture-desktop.png)
+
+[Phone layout preview](docs/Gesture-phone.png)
+
+## Smoother hand control
+
+BRUNO requests a 480 × 360 camera stream at up to 30 frames per second. Supported browsers run the detector in a Web Worker. Only one frame is processed at a time, so the camera cannot build a queue of old movements. If the browser cannot start the worker or transfer frames, BRUNO runs a slower local detector. Hand control stays optional.
+
+Keep your hand well lit and in view. Move slowly when aiming at a satellite. The cursor fills while you hold the pointing pose, and a tracking interruption resets the hold. Press Escape to stop the camera. Perceived delay depends on the camera, hardware, lighting and the cost of drawing the globe.
+
+### Merging into Antigravity
+
+This ZIP includes the full project. For a clean launch use the Windows steps above. When your working project has newer changes, compare the frontend files below with your copy and merge the changes on a separate branch. Keep your local configuration and dependencies. No new backend service or npm package is required relative to BRUNO Smooth.
+
+- In frontend/src/engine, include gestureSelection.ts, globeTargets.ts, handPoses.ts and selectedObject.ts. Merge the changes to bruno.ts and handTracker.ts.
+- In frontend/src/components, include gestureLens.ts. Merge useBruno.ts, DebrisWatchAI.tsx, MissionCard.tsx and WorldGlobe.tsx.
+- Merge frontend/src/styles/bruno.css and add frontend/tests/gestures.test.ts. Retain the BRUNO Smooth worker, detector, model and build settings.
+- In the frontend folder run `npm.cmd test` and `npm.cmd run build`. Close previous app tabs, restart the preview server and reopen the site. Verify that a sideways change resets the ring and that the chosen NORAD ID matches the card. Test on your own camera before presenting.
 
 ## Permissions and data
 

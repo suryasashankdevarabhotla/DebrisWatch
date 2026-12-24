@@ -1,10 +1,15 @@
+import type { Nearby, Target } from "./gestureSelection";
+import type { HandAction } from "./handPoses";
 import type { SupportedLanguage } from "../types/ai";
 import type { Satellite } from "./world";
 
 export type GlobeControl = {
   available: boolean;
   move: (theta: number, phi: number, zoom: number) => void;
-  pick: (x: number, y: number) => boolean;
+  nearby: Nearby;
+  pick: (target: Target) => boolean;
+  gesture: (action: HandAction) => string;
+  selectedAnswer: (kind: "explain" | "risk") => string;
   reset: () => void;
   showAlerts: () => void;
   screen: () => void;
@@ -13,6 +18,8 @@ export type GlobeControl = {
   trajectory: () => void;
 };
 export type BrunoAction =
+  | "explain"
+  | "risk"
   | "earth"
   | "alerts"
   | "screen"
@@ -44,6 +51,8 @@ export function command(raw: string): BrunoAction | null {
   return null;
 }
 const patterns: [BrunoAction, RegExp][] = [
+  ["explain", /^(?:explain|describe|tell me about) (?:this|that|the selected|my selected) satellite$/],
+  ["risk", /^(?:(?:check|show|tell me|what is) (?:the )?(?:its |this satellite['’]s |the selected satellite['’]s )collision risk|check collision risk (?:for|of) (?:this|the selected) satellite)$/],
   [
     "earth",
     /^(?:(?:show (?:me )?(?:the )?|reset )(?:whole (?:earth|globe)|earth|globe|view)|reset view|पूरी पृथ्वी दिखाओ|భూమి చూపించు)$/,
@@ -96,6 +105,10 @@ export function localAction(
 ) {
   const say = (en: string, te: string, hi: string) => ({ en, te, hi })[lang];
   switch (action) {
+    case "explain":
+    case "risk":
+      return selected ? controls.selectedAnswer(action) :
+        say("Select a satellite first.", "ముందు ఉపగ్రహాన్ని ఎంచుకోండి.", "पहले उपग्रह चुनें।");
     case "earth":
       controls.reset();
       return say(

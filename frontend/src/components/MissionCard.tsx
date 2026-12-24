@@ -1,3 +1,4 @@
+import { ownerFields } from "../engine/selectedObject";
 import { palette, type Group } from "../engine/categories";
 import { KeyDot } from "./CategoryMenu";
 import { useEffect, useRef, type CSSProperties } from "react";
@@ -107,6 +108,20 @@ function describe(s: Satellite, code?: string) {
   ];
 }
 
+export function missionSummary(sat: Satellite, group: Group, code?: string) {
+  return group === "agriculture"
+      ? [
+          "Earth observation",
+          "Monitor crops, vegetation and land use with multispectral imagery.",
+        ]
+      : group === "mapping" && code === "IMG"
+        ? [
+            "Cartographic imaging",
+            "Map terrain, infrastructure and changing land use.",
+          ]
+        : describe(sat, code);
+}
+
 export function MissionCard({
   sat,
   group,
@@ -119,6 +134,7 @@ export function MissionCard({
   showAlerts,
   hasPath,
   preferLeft,
+  health, encounter,
   onAskAI,
   onRunSimulation,
   onTrackSatellite,
@@ -134,6 +150,8 @@ export function MissionCard({
   showAlerts: () => void;
   hasPath: boolean;
   preferLeft: boolean;
+  health: string;
+  encounter: string;
   onAskAI?: () => void;
   onRunSimulation?: () => void;
   onTrackSatellite?: () => void;
@@ -164,18 +182,8 @@ export function MissionCard({
     observer.observe(el);
     return () => observer.disconnect();
   }, [anchor, pinned, preferLeft]);
-  const [description, goal] =
-    group === "agriculture"
-      ? [
-          "Earth observation",
-          "Monitor crops, vegetation and land use with multispectral imagery.",
-        ]
-      : group === "mapping" && code === "IMG"
-        ? [
-            "Cartographic imaging",
-            "Map terrain, infrastructure and changing land use.",
-          ]
-        : describe(sat, code);
+  const [description, goal] = missionSummary(sat, group, code);
+  const owner = ownerFields(sat);
   const offset = index * 3;
   const geo =
     frame && Number.isFinite(frame.xyz[offset])
@@ -275,9 +283,18 @@ export function MissionCard({
             </div>
             <div>
               <dt>Health status</dt>
-              <dd>Unknown (no feed)</dd>
+              <dd>{health}</dd>
+            </div>
+            <div>
+              <dt>Country · operator</dt>
+              <dd>{owner.country} · {owner.operator}</dd>
+            </div>
+            <div>
+              <dt>Operational status</dt>
+              <dd>{group === "inactive" ? "Listed inactive" : owner.status}</dd>
             </div>
           </dl>
+          <p className="mission-risk"><strong>Close approaches</strong> · {encounter}</p>
           <details>
             <summary>More parameters</summary>
             {geo && (

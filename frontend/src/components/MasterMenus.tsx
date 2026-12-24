@@ -57,6 +57,7 @@ export function GroupedOptionsMenu({
   closeMenu,
   runHackathonDemo,
   openAI,
+  openCameraDiag,
 }: {
   masterBundle: MasterDemoBundle | null;
   catalogCount: number;
@@ -71,6 +72,7 @@ export function GroupedOptionsMenu({
   closeMenu: () => void;
   runHackathonDemo: (demoId: string) => void;
   openAI?: () => void;
+  openCameraDiag?: () => void;
 }) {
   return (
     <div className="dw-grouped-options">
@@ -82,6 +84,14 @@ export function GroupedOptionsMenu({
             onClick={() => { openAI(); closeMenu(); }}
           >
             AI Assistant · BRUNO <span>✦</span>
+          </button>
+        )}
+        {openCameraDiag && (
+          <button
+            onClick={() => { openCameraDiag(); closeMenu(); }}
+            style={{ fontSize: 12 }}
+          >
+            BRUNO · Camera Calibration &amp; Diagnostics <span>◎</span>
           </button>
         )}
         <button className="action" onClick={() => navigate("Hackathon demos")}>

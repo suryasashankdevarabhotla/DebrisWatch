@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { SupportedLanguage } from "../types/ai";
 import { type GlobeControl, speechLocale, wakeCommand } from "../engine/bruno";
+import { actions } from "../engine/handPoses";
+import { GestureSelection } from "../engine/gestureSelection";
+import { showAim } from "./gestureLens";
 import type { HandTracker } from "../engine/handTracker";
 
 type Rec = {
@@ -235,11 +238,8 @@ export function useHands(
 ) {
   const [enabled, set] = useState(false);
   const [status, setStatus] = useState("Starting camera…");
-  const [cursor, setCursor] = useState<{
-    x: number;
-    y: number;
-    progress: number;
-  } | null>(null);
+  const cursor = useRef<HTMLDivElement>(null);
+  const lens = useRef<HTMLDivElement>(null);
   const latest = useRef(controls);
   latest.current = controls;
   useEffect(() => {
@@ -250,8 +250,14 @@ export function useHands(
     if (!enabled) return;
     let tracker: HandTracker | undefined;
     let ended = false;
-    let hold: { x: number; y: number; start: number; done: boolean } | null =
-      null;
+    const selection = new GestureSelection();
+    let lost = 0;
+    const hideCursor = () => {
+      window.clearTimeout(lost);
+      selection.reset();
+      if (cursor.current) cursor.current.hidden = true;
+      if (lens.current) lens.current.hidden = true;
+    };
     const video = document.createElement("video");
     video.muted = true;
     video.playsInline = true;
@@ -283,36 +289,26 @@ export function useHands(
           onRotate: (a, b) => latest.current.move(a, b, 1),
           onZoom: (z) => latest.current.move(0, 0, z),
           onFailure: fail,
-          onStatus: ({ mode, hands }) =>
-            setStatus(
-              mode === "spin"
-                ? "Rotating"
-                : mode === "zoom"
-                  ? "Zooming"
-                  : hands
-                    ? "Point or pinch"
-                    : "Show a hand",
-            ),
-          onPoint: (p) => {
-            if (!p) {
-              hold = null;
-              setCursor(null);
+          onStatus: ({ mode, hands, pose }) => setStatus(
+            mode === "spin" ? "Rotating" : mode === "zoom" ? "Zooming" :
+            pose === "point" ? "Point · hold 0.7 s to pin" :
+            pose ? "Hold · " + actions[pose] : hands ? "Point or pinch" : "Show a hand"
+          ),
+          onAction: action => setStatus(latest.current.gesture(action)),
+          onPoint: p => {
+            window.clearTimeout(lost);
+            if (!p || !cursor.current || !lens.current) {
+              hideCursor();
               return;
             }
-            const x = p.x * window.innerWidth,
-              y = p.y * window.innerHeight,
-              now = performance.now();
-            if (!hold || Math.hypot(x - hold.x, y - hold.y) > 22)
-              hold = { x, y, start: now, done: false };
-            const progress = Math.min(1, (now - hold.start) / 950);
-            setCursor({ x: hold.x, y: hold.y, progress });
-            if (progress === 1 && !hold.done) {
-              hold.done = true;
-              setStatus(
-                latest.current.pick(hold.x, hold.y)
-                  ? "Satellite pinned"
-                  : "No satellite here",
-              );
+            lost = window.setTimeout(hideCursor, 320);
+            const raw = {x: p.x * window.innerWidth, y: p.y * window.innerHeight};
+            const aim = selection.update(raw, performance.now(), latest.current.nearby);
+            showAim(aim, cursor.current, lens.current);
+            if (aim.commit && aim.target) {
+              const success = latest.current.pick(aim.target);
+              setStatus(success ? "Pinned · " + aim.target.name : "Target changed · point again");
+              lens.current.hidden = true;
             }
           },
         });
@@ -325,13 +321,14 @@ export function useHands(
       document.removeEventListener("visibilitychange", hide);
       window.removeEventListener("keydown", key);
       tracker?.stop();
-      setCursor(null);
+      hideCursor();
     };
   }, [enabled, open, controls.available]);
   return {
     enabled,
     status,
     cursor,
+    lens,
     toggle: () => {
       notice(null);
       set(!enabled);

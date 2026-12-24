@@ -244,6 +244,14 @@ export function DebrisWatchAI({
   });
 
   const hands=useHands(open,controls,setStatusNotice);
+  const cameraMinimized = useRef(false);
+  useEffect(() => {
+    if (hands.enabled && !cameraMinimized.current) {
+      setMaximized(false);
+      setMinimized(true);
+    } else if (cameraMinimized.current && !hands.enabled) setMinimized(false);
+    cameraMinimized.current = hands.enabled;
+  }, [hands.enabled]);
   const voice=useBrunoVoice(open, language, streaming, alarm, phrase=>{
     if(attachment || input.trim()){
       setStatusNotice("Finish or clear the draft before sending a voice command.");
@@ -466,11 +474,30 @@ export function DebrisWatchAI({
   return (
     <>
       {hands.enabled && <div className="bruno-camera" role="status">
-        <span><b>Camera · {hands.status}</b><small>Pinch to rotate · Two pinches to zoom · Point and hold to pin</small></span>
+        <span><b>Camera · {hands.status}</b><small>Pinch to rotate · Two pinches to zoom</small></span>
+        <details className="gesture-help">
+          <summary>Gestures</summary>
+          <div>
+            <b>Hand controls</b>
+            <p>Point at a marker. Hold for 0.7 s to pin the previewed NORAD ID. Slide sideways to cycle nearby satellites. Slide farther in large groups to keep cycling, then return to the starting point to pin. Move vertically to aim again.</p>
+            <p>Pinch and drag to rotate. Spread two pinches to zoom in, or bring them together to zoom out.</p>
+            <p>Hold one pose at a time. Release between actions.</p>
+            <dl>
+              <dt>Two fingers</dt><dd>Show trajectory</dd>
+              <dt>Thumbs up</dt><dd>Open card</dd>
+              <dt>Fist</dt><dd>Hide card</dd>
+              <dt>Thumbs down</dt><dd>Deselect</dd>
+              <dt>Open palm</dt><dd>Whole Earth</dd>
+            </dl>
+          </div>
+        </details>
         <button type="button" onClick={hands.toggle}>Stop camera</button>
       </div>}
-      {hands.cursor && <div aria-hidden className="bruno-cursor" style={{left:hands.cursor.x,top:hands.cursor.y,
-        background:"conic-gradient(#67edff "+hands.cursor.progress*360+"deg, #ffffff36 0)"}}/>}
+      {hands.enabled && <div aria-hidden hidden ref={hands.cursor} className="bruno-cursor" style={{left:0,top:0}}/>}
+      {hands.enabled && <div aria-hidden hidden ref={hands.lens} className="gesture-lens">
+        <canvas width={160} height={160}/>
+        <div><strong/><span/><small/></div>
+      </div>}
       {!open && (
         <button
           type="button"
