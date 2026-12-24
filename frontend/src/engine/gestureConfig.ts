@@ -97,16 +97,14 @@ export function resetGestureCalibration(): GestureCalibrationConfig {
 
 export function detectWebGLInfo(): { available: boolean; renderer: string } {
   if (typeof document === "undefined") return { available: false, renderer: "Unavailable" };
-  try {
-    const canvas = document.createElement("canvas");
-    const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
-    if (!gl) return { available: false, renderer: "Unavailable" };
-    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-    const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : "WebGL Active";
-    return { available: true, renderer };
-  } catch {
-    return { available: false, renderer: "Unavailable" };
+  // Never spawn a competing live WebGL context alongside Cesium & Three.js
+  if (typeof WebGL2RenderingContext !== "undefined") {
+    return { available: true, renderer: "WebGL2 Supported (reusing active Cesium context)" };
   }
+  if (typeof WebGLRenderingContext !== "undefined") {
+    return { available: true, renderer: "WebGL Supported (reusing active Cesium context)" };
+  }
+  return { available: false, renderer: "Unavailable" };
 }
 
 export function estimateLightingLabel(meanLuma0to255: number | null): string {
