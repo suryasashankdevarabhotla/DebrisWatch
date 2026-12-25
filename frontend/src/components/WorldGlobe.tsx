@@ -974,7 +974,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
       const h=cam.positionCartographic.height;
       const gain=Math.max(.00001,Math.min(1,h/8000000));
       if(theta) cam.rotateRight(Math.max(-.12,Math.min(.12,-theta))*gain);
-      if(phi) cam.rotateUp(Math.max(-.12,Math.min(.12,phi))*gain);
+      if(phi) cam.rotateUp(Math.max(-.12,Math.min(.12,-phi))*gain);
       if(zoom!==1) cam.zoomIn(h-Math.min(150000000,Math.max(150,h*zoom)));
       v.scene.requestRender();
     },

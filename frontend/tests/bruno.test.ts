@@ -146,4 +146,42 @@ describe("BRUNO low-latency tracking", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("maps all 4 cardinal and 4 diagonal pinch drags to matching direct-manipulation globe directions", () => {
+    const cases: Array<{ name: string; dxRaw: number; dyRaw: number; expectRightSign: number; expectUpSign: number }> = [
+      // Raw MediaPipe x is unmirrored (hand right => x decreases); y increases downward.
+      // Direct manipulation: hand UP => globe UP (camera down => rotateUp(+)); hand RIGHT => globe RIGHT (camera left => rotateRight(-)).
+      { name: "up", dxRaw: 0, dyRaw: -0.08, expectRightSign: 0, expectUpSign: 1 },
+      { name: "down", dxRaw: 0, dyRaw: 0.08, expectRightSign: 0, expectUpSign: -1 },
+      { name: "left", dxRaw: 0.08, dyRaw: 0, expectRightSign: 1, expectUpSign: 0 },
+      { name: "right", dxRaw: -0.08, dyRaw: 0, expectRightSign: -1, expectUpSign: 0 },
+      { name: "up-right", dxRaw: -0.06, dyRaw: -0.06, expectRightSign: -1, expectUpSign: 1 },
+      { name: "up-left", dxRaw: 0.06, dyRaw: -0.06, expectRightSign: 1, expectUpSign: 1 },
+      { name: "down-right", dxRaw: -0.06, dyRaw: 0.06, expectRightSign: -1, expectUpSign: -1 },
+      { name: "down-left", dxRaw: 0.06, dyRaw: 0.06, expectRightSign: 1, expectUpSign: -1 },
+    ];
+    const mk = (x: number, y: number) => {
+      const p = Array.from({ length: 21 }, () => ({ x, y: y + 0.15, z: 0, visibility: 1 }));
+      p[0].y = y + 0.45;
+      p[8].y = y - 0.07;
+      p[4].y = y - 0.06;
+      return p;
+    };
+
+    for (const c of cases) {
+      const cb = callbacks();
+      const tracker = new HandTracker({} as HTMLVideoElement, cb);
+      tracker["processHands"]([mk(0.5, 0.5)], ["Left"]);
+      tracker["processHands"]([mk(0.5 + c.dxRaw, 0.5 + c.dyRaw)], ["Left"]);
+      expect(cb.onRotate, c.name).toHaveBeenCalledOnce();
+      const [theta, phi] = cb.onRotate.mock.calls[0] as [number, number];
+      // Apply exact WorldGlobe.tsx camera mapping: rotateRight(-theta), rotateUp(-phi)
+      const rotateRightArg = -Math.max(-0.12, Math.min(0.12, theta));
+      const rotateUpArg = -Math.max(-0.12, Math.min(0.12, phi));
+      if (c.expectRightSign === 0) expect(Math.abs(rotateRightArg), c.name).toBeLessThan(1e-6);
+      else expect(Math.sign(rotateRightArg), c.name).toBe(c.expectRightSign);
+      if (c.expectUpSign === 0) expect(Math.abs(rotateUpArg), c.name).toBeLessThan(1e-6);
+      else expect(Math.sign(rotateUpArg), c.name).toBe(c.expectUpSign);
+    }
+  });
 });
