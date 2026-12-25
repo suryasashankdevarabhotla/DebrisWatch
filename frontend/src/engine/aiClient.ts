@@ -209,7 +209,60 @@ function runOfflineFallback(
   };
 }
 
-export async function sendAIChatStream(opts: {
+// Reserve a little of the four-second target for rendering and speech startup.
+export const CHAT_WAIT_MS = 3600;
+
+export function quickAnswer(
+  message: string, lang: SupportedLanguage, sat: AISelectedSatelliteContext | null,
+  catalogCount: number
+): string | null {
+  const text = message.trim().toLowerCase().replace(/[?!.।]+$/, "").replace(/\s+/g, " ");
+  if (/^(hi|hey|hello|namaste|హాయ్|నమస్తే|नमस्ते)( bruno)?$/.test(text)) {
+    return {
+      en: "Hi! Which satellite would you like to explore?",
+      te: "నమస్తే! మీరు ఏ ఉపగ్రహం గురించి తెలుసుకోవాలనుకుంటున్నారు?",
+      hi: "नमस्ते! आप किस उपग्रह के बारे में जानना चाहते हैं?",
+    }[lang];
+  }
+  if (lang !== "en") return null;
+  if (catalogCount && /^(how many (satellites|objects) (are (there|loaded)|do you track)|catalogue count)$/.test(text))
+    return "The loaded catalogue contains " + catalogCount.toLocaleString("en-US") + " objects. Filters can hide some markers.";
+  if (!sat) return null;
+  const match = text.match(/^(?:what(?:'s| is) |show (?:me )?)?(?:its |this satellite['’]s |the selected satellite['’]s )(altitude|speed|velocity|inclination|orbital period|period|mission|norad id)$/);
+  if (!match) return null;
+  const field = match[1];
+  const values: Record<string, [number | null | undefined, string, number]> = {
+    altitude: [sat.altitude_km, " km", 1], speed: [sat.velocity_km_s, " km/s", 2],
+    velocity: [sat.velocity_km_s, " km/s", 2], inclination: [sat.inclination_deg, "°", 2],
+    "orbital period": [sat.period_min, " min", 1], period: [sat.period_min, " min", 1],
+    "norad id": [sat.norad_id, "", 0],
+  };
+  if (field === "mission") {
+    const goal = sat.mission_objective || sat.mission_description;
+    return goal ? sat.object_name + " · " + goal : null;
+  }
+  const [value, unit, digits] = values[field];
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const label = field === "norad id" ? "NORAD ID" : "predicted " + field;
+  return sat.object_name + " · " + label + " " + value.toFixed(digits) + unit + ".";
+}
+
+function timedOut(lang: SupportedLanguage): AIChatResponse {
+  return {
+    status: "provider_error", status_label: "Response timed out", language: lang,
+    reply: {
+      en: "I couldn’t get a verified answer in time. Retry or select a satellite and ask about its orbit.",
+      hi: "समय पर उत्तर नहीं मिला। फिर प्रयास करें या एक उपग्रह चुनकर उसकी कक्षा के बारे में पूछें।",
+      te: "సకాలంలో సమాధానం రాలేదు. మళ్లీ ప్రయత్నించండి లేదా ఒక ఉపగ్రహాన్ని ఎంచుకుని దాని కక్ష్య గురించి అడగండి.",
+    }[lang],
+    confidence_note: "Request timed out. No result was verified.",
+    provenance_tags: ["unavailable"], sources: [], timestamp_utc: new Date().toISOString(),
+    tools_executed: [], blocks: [], commands: [], actions: [], suggestions: [],
+    safety_notice: "No current risk or health assessment was made.",
+  };
+}
+
+type ChatOptions = {
   message: string;
   language: SupportedLanguage;
   selectedSatellite: AISelectedSatelliteContext | null;
@@ -221,66 +274,90 @@ export async function sendAIChatStream(opts: {
   catalogRows: Satellite[];
   signal: AbortSignal;
   onChunk: (partialText: string) => void;
-}): Promise<AIChatResponse> {
+};
+
+export async function sendAIChatStream(opts: ChatOptions): Promise<AIChatResponse> {
+  opts.signal.throwIfAborted();
+  const controller = new AbortController();
+  const stop = () => controller.abort(opts.signal.reason);
+  opts.signal.addEventListener("abort", stop, { once: true });
+  const timer = setTimeout(() => controller.abort(new DOMException("Response deadline", "TimeoutError")), CHAT_WAIT_MS);
   try {
-    const res = await fetch("/api/v1/ai/chat/stream", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        message: opts.message,
-        language: opts.language,
-        selected_satellite: opts.selectedSatellite,
-        active_alert: opts.activeAlert,
-        active_scan_summary: opts.activeScanSummary ?? null,
-        history: opts.history.slice(-10),
-        attachment: opts.attachment,
-        use_external_llm: !opts.activeAlert,
-        external_upload_consent: Boolean(opts.externalUploadConsent),
-      }),
-      signal: opts.signal,
-    });
-
-    if (!res.ok || !res.body) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let accText = "";
-    let finalResp: AIChatResponse | null = null;
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const frames = buffer.split("\n\n");
-      buffer = frames.pop() ?? "";
-      for (const frame of frames) {
-        const lines = frame.split("\n");
-        let eventType = "message";
-        let dataRaw = "";
-        for (const ln of lines) {
-          if (ln.startsWith("event:")) eventType = ln.slice(6).trim();
-          else if (ln.startsWith("data:")) dataRaw += ln.slice(5).trim();
-        }
-        if (!dataRaw) continue;
-        if (eventType === "chunk") {
-          const parsed = JSON.parse(dataRaw) as { text: string };
-          accText += parsed.text;
-          opts.onChunk(accText);
-        } else if (eventType === "complete") {
-          finalResp = JSON.parse(dataRaw) as AIChatResponse;
-        }
-      }
-    }
-
-    if (finalResp) return finalResp;
-    throw new Error("Stream ended without final response.");
+    // Race the whole exchange, including interrupted streams and slow body reads.
+    return await Promise.race([
+      readAnswer(opts, controller.signal),
+      new Promise<never>((_, reject) =>
+        controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true })
+      ),
+    ]);
   } catch (err) {
     if (opts.signal.aborted) throw err;
+    if (controller.signal.aborted) return timedOut(opts.language);
     const offline = runOfflineFallback(opts.message, opts.language, opts.selectedSatellite, opts.catalogRows);
     opts.onChunk(offline.reply);
     return offline;
+  } finally {
+    clearTimeout(timer);
+    opts.signal.removeEventListener("abort", stop);
   }
+}
+
+async function readAnswer(opts: ChatOptions, signal: AbortSignal): Promise<AIChatResponse> {
+  const res = await fetch("/api/v1/ai/chat/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      message: opts.message,
+      language: opts.language,
+      selected_satellite: opts.selectedSatellite,
+      active_alert: opts.activeAlert,
+      active_scan_summary: opts.activeScanSummary ?? null,
+      history: opts.history.slice(-10),
+      attachment: opts.attachment,
+      use_external_llm: !opts.activeAlert,
+      external_upload_consent: Boolean(opts.externalUploadConsent),
+    }),
+    signal,
+  });
+
+  if (!res.ok || !res.body) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let accText = "";
+
+
+  while (true) {
+    const { value, done } = await reader.read();
+    signal.throwIfAborted();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const frames = buffer.split(/\r?\n\r?\n/);
+    buffer = frames.pop() ?? "";
+    for (const frame of frames) {
+      const lines = frame.split("\n");
+      let eventType = "message";
+      let dataRaw = "";
+      for (const ln of lines) {
+        if (ln.startsWith("event:")) eventType = ln.slice(6).trim();
+        else if (ln.startsWith("data:")) dataRaw += ln.slice(5).trim();
+      }
+      if (!dataRaw) continue;
+      if (eventType === "chunk") {
+        const parsed = JSON.parse(dataRaw) as { text: string };
+        accText += parsed.text;
+        opts.onChunk(accText);
+      } else if (eventType === "complete") {
+        const result = JSON.parse(dataRaw) as AIChatResponse;
+        // A complete event is terminal. A proxy can keep the socket open indefinitely.
+        void reader.cancel().catch(() => {});
+        return result;
+      }
+    }
+  }
+
+  throw new Error("Stream ended without final response.");
 }

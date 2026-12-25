@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -15,11 +16,15 @@ from ..flight_history import (
 )
 from ..global_screening import (
     GlobalScreeningRequest,
+    WORLD_CATALOG_PATH,
     _load_world_omm_records,
     run_global_catalog_screening,
 )
 from ..intelligence import TelemetryAnomalyRequest, assess_telemetry_with_xai
 from ..reentry.presets import get_offline_practice_bundle
+from ..scenario_cache import saved_scenarios
+from ..schemas import ScenarioSimulationResult
+from ..robustness import NOISY_DEFAULT_SEED
 from ..scenarios import simulate_scenario
 from ..uncertainty import (
     UncertaintyPropagateRequest,
@@ -46,18 +51,34 @@ def _now_utc() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+@lru_cache(maxsize=1)
+def _catalogue(stamp: int, size: int):
+    # Read only. Never cache computed health, risk, or conversation responses.
+    return _load_world_omm_records()
+
+
+@lru_cache(maxsize=1)
+def _roles(stamp: int, size: int):
+    data = json.loads(_MISSION_TYPES_PATH.read_bytes())
+    return data.get("roles", data) if isinstance(data, dict) else {}
+
+
 def _load_mission_map() -> dict[str, str]:
     if not _MISSION_TYPES_PATH.exists():
         return {}
     try:
-        data = json.loads(_MISSION_TYPES_PATH.read_text(encoding="utf-8"))
-        return data.get("roles", data) if isinstance(data, dict) else {}
+        stat = _MISSION_TYPES_PATH.stat()
+        return _roles(stat.st_mtime_ns, stat.st_size)
     except Exception:
         return {}
 
 
 def tool_search_satellite(query: str, limit: int = 8) -> AIToolExecutionRecord:
-    captured, rows = _load_world_omm_records()
+    try:
+        stat = WORLD_CATALOG_PATH.stat()
+        captured, rows = _catalogue(stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        captured, rows = _load_world_omm_records()
     q = query.strip().lower()
     roles = _load_mission_map()
     matches = []
@@ -271,7 +292,23 @@ def tool_run_catalogue_screening(window_minutes: int = 60, threshold_km: float =
 
 def tool_get_collision_risk_and_simulation(variant: str = "nominal") -> AIToolExecutionRecord:
     valid_var = variant if variant in ("nominal", "stale", "incomplete", "noisy") else "nominal"
-    sim = simulate_scenario("replay-2-critical-conjunction", variant=valid_var)  # type: ignore[arg-type]
+    scenario_id = "replay-2-critical-conjunction"
+    raw = saved_scenarios().get((scenario_id, valid_var))
+    sim = None
+    if raw:
+        try:
+            saved = ScenarioSimulationResult.model_validate_json(raw)
+            if (saved.is_fictional and saved.scenario_id == scenario_id
+                    and saved.tracking_variant == valid_var
+                    and (valid_var != "noisy" or saved.random_seed == NOISY_DEFAULT_SEED)):
+                sim = saved
+        except ValueError:
+            pass
+    source = "DebrisWatch DOP853 J2+Drag Scenario Engine (Fictional Exercise)"
+    if sim is None:
+        sim = simulate_scenario(scenario_id, variant=valid_var)  # type: ignore[arg-type]
+    else:
+        source += " · saved replay from " + str(sim.computed_at_utc)
     top_alert = sim.alerts[0] if sim.alerts else None
     av = sim.avoidance
     rec_opt = next((o for o in av.options if o.option_id == av.recommended_option_id), None)
@@ -279,7 +316,7 @@ def tool_get_collision_risk_and_simulation(variant: str = "nominal") -> AIToolEx
         tool_name="runEncounterSimulation",
         execution_status="ok",
         data_provenance="simulated",
-        source="DebrisWatch DOP853 J2+Drag Scenario Engine (Fictional Exercise)",
+        source=source,
         timestamp_utc=sim.window_start_utc,
         units="km, km/s, m/s",
         uncertainty_note="Fictional civilian satellite CIVSAT-1 scenario with synthetic covariance — never a real command.",

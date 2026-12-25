@@ -29,7 +29,7 @@ import {
   ReportsHubPanel,
   UncertaintyPanel,
 } from "./MasterMenus";
-import type { GlobeControl } from "../engine/bruno";
+import { dragGlobe, type GlobeControl } from "../engine/bruno";
 import type { AlertTone } from "./useBruno";
 import { DebrisWatchAI } from "./DebrisWatchAI";
 import { SatelliteAlertsWindow } from "./SatelliteAlertsWindow";
@@ -973,8 +973,7 @@ export function WorldGlobe({ openLab, dialog }: DashboardProps) {
       home.current=false;
       const h=cam.positionCartographic.height;
       const gain=Math.max(.00001,Math.min(1,h/8000000));
-      if(theta) cam.rotateRight(Math.max(-.12,Math.min(.12,-theta))*gain);
-      if(phi) cam.rotateUp(Math.max(-.12,Math.min(.12,-phi))*gain);
+      dragGlobe(cam, theta, phi, gain);
       if(zoom!==1) cam.zoomIn(h-Math.min(150000000,Math.max(150,h*zoom)));
       v.scene.requestRender();
     },

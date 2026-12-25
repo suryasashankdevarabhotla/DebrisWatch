@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import asyncio
 import re
 from typing import Any
 
@@ -202,7 +203,7 @@ def _synthesize_with_external_llm(req: AIChatRequest, base_reply: str, tools: li
     lang_label = {"en": "English", "te": "Telugu", "hi": "Hindi"}[req.language]
     sys_prompt = (
         "You are DebrisWatch AI, a civilian orbital safety assistant. "
-        f"Respond concisely in {lang_label}. "
+        f"Lead with the answer in {lang_label}. Prefer two short sentences unless detail is requested. "
         "STRICT RULE: Use ONLY the verified tool outputs below for numbers, dates, probabilities, and spacecraft status. "
         "Never invent collision probabilities, live imagery, damage costs, mission objectives, or spacecraft commands. "
         "Always clearly distinguish simulated exercises from observed/public data."
@@ -210,7 +211,7 @@ def _synthesize_with_external_llm(req: AIChatRequest, base_reply: str, tools: li
     user_ctx = f"User question: {req.message}\nVerified tool facts:\n{tool_summary}\nBaseline structured answer:\n{base_reply}"
 
     try:
-        with httpx.Client(timeout=14.0) as client:
+        with httpx.Client(timeout=2.25) as client:
             if cfg.provider in ("openai", "custom"):
                 url = (cfg.base_url.rstrip("/") if cfg.base_url else "https://api.openai.com/v1") + "/chat/completions"
                 r = client.post(
@@ -220,7 +221,7 @@ def _synthesize_with_external_llm(req: AIChatRequest, base_reply: str, tools: li
                         "model": cfg.model,
                         "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_ctx}],
                         "temperature": 0.2,
-                        "max_tokens": 420,
+                        "max_tokens": 300,
                     },
                 )
                 if r.status_code == 200:
@@ -232,7 +233,7 @@ def _synthesize_with_external_llm(req: AIChatRequest, base_reply: str, tools: li
                     json={
                         "system_instruction": {"parts": [{"text": sys_prompt}]},
                         "contents": [{"parts": [{"text": user_ctx}]}],
-                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 420},
+                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 300},
                     },
                 )
                 if r.status_code == 200:
@@ -243,7 +244,7 @@ def _synthesize_with_external_llm(req: AIChatRequest, base_reply: str, tools: li
                 url = (cfg.local_model_url.rstrip("/") if cfg.local_model_url else "http://127.0.0.1:11434") + "/api/generate"
                 r = client.post(
                     url,
-                    json={"model": cfg.model or "llama3.2", "prompt": f"{sys_prompt}\n\n{user_ctx}", "stream": False},
+                    json={"model": cfg.model or "llama3.2", "prompt": f"{sys_prompt}\n\n{user_ctx}", "stream": False, "options": {"num_predict": 300}},
                 )
                 if r.status_code == 200:
                     return str(r.json().get("response") or "").strip() or None
@@ -264,7 +265,6 @@ def _finalize_response(
     suggestions: list[str],
     report_payload: dict[str, Any] | None = None,
 ) -> AIChatResponse:
-    cfg = load_ai_config()
     prov_set: list[DataProvenance] = []
     sources: list[str] = []
     for t in tools:
@@ -275,22 +275,11 @@ def _finalize_response(
     if not prov_set:
         prov_set.append("ai_explanation")
 
-    llm_text = _synthesize_with_external_llm(req, reply, tools)
-    final_status = "ai_connected" if llm_text else "local_assistant"
-    status_label = (
-        f"AI Connected ({cfg.provider.upper()} · {cfg.model})"
-        if llm_text
-        else "Local Assistant Mode"
-    )
-    final_reply = llm_text if llm_text else (reply + _localize_suffix(req.language))
-    if llm_text and "ai_explanation" not in prov_set:
-        prov_set.append("ai_explanation")
-
     return AIChatResponse(
-        status=final_status,
-        status_label=status_label,
+        status="local_assistant",
+        status_label="Local Assistant Mode",
         language=req.language,
-        reply=final_reply,
+        reply=reply + _localize_suffix(req.language),
         technical_explanation=technical,
         provenance_tags=prov_set,
         confidence_note=confidence,
@@ -305,8 +294,74 @@ def _finalize_response(
     )
 
 
-def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
-    """Process conversational request via guarded deterministic tool planning + optional LLM synthesis."""
+# Reserve time for transport, rendering and speech startup in the browser.
+CHAT_SECONDS = 3.05
+MODEL_SECONDS = 2.5
+
+
+def _unavailable(req: AIChatRequest) -> AIChatResponse:
+    return AIChatResponse(
+        status="provider_error", status_label="Response unavailable", language=req.language,
+        reply=_localized_core(
+            req.language,
+            "I couldn't verify an answer in time. Please retry or ask about one satellite by NORAD ID.",
+            "समय पर उत्तर की पुष्टि नहीं हुई। फिर प्रयास करें या एक उपग्रह का NORAD ID दें।",
+            "సమయానికి సమాధానం నిర్ధారించలేకపోయాను. మళ్లీ ప్రయత్నించండి లేదా ఒక ఉపగ్రహం NORAD ID ఇవ్వండి.",
+        ),
+        confidence_note="No verified result within the response budget.",
+        provenance_tags=["unavailable"], timestamp_utc=_now_utc(),
+    )
+
+
+async def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
+    """Prefer complete local results. All optional work shares one response budget."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + CHAT_SECONDS
+    try:
+        result = await asyncio.wait_for(asyncio.to_thread(_plan_chat, req), CHAT_SECONDS)
+    except asyncio.TimeoutError:
+        return _unavailable(req)
+
+    # Known English actions and calculated answers already contain the relevant
+    # results. Do not wait for an extra rewrite or send alert data to a provider.
+    if (not req.use_external_llm or req.active_alert or _INJECTION_PATTERNS.search(req.message) or
+            result.confidence_note == "Local definition" or
+            (req.attachment and not req.external_upload_consent) or
+            any(t.tool_name in {"analyseUploadedImage", "getSatelliteImagery"} for t in result.tools_executed)):
+        return result
+    structured = bool(result.tools_executed or result.commands or result.blocks)
+    if structured and req.language == "en" and not re.search(
+        r"\b(explain|summari[sz]e|clarify|why|how does|in simple words)\b", req.message, re.I
+    ):
+        return result
+    cfg = load_ai_config()
+    if cfg.public_status()["status"] != "ai_connected":
+        return result
+    remaining = min(MODEL_SECONDS, end - loop.time())
+    if remaining < 0.1:
+        return _unavailable(req) if result.confidence_note == "Local Assistant Mode" else result
+    try:
+        polished = await asyncio.wait_for(
+            asyncio.to_thread(_synthesize_with_external_llm, req, result.reply, result.tools_executed),
+            remaining,
+        )
+    except asyncio.TimeoutError:
+        polished = None
+    if not polished:
+        # Never substitute a welcome message for a failed general question.
+        if result.confidence_note == "Local Assistant Mode":
+            return _unavailable(req)
+        return result
+    result.reply = polished
+    result.status = "ai_connected"
+    result.status_label = f"AI Connected ({cfg.provider.upper()} · {cfg.model})"
+    if "ai_explanation" not in result.provenance_tags:
+        result.provenance_tags.append("ai_explanation")
+    return result
+
+
+def _plan_chat(req: AIChatRequest) -> AIChatResponse:
+    """Compute a local answer first so slow model calls cannot discard tool results."""
     msg = req.message.strip()
     low = _normalize_multilingual_intent(msg)
     sel = req.selected_satellite
@@ -499,7 +554,8 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
                 mime_type=req.attachment.mime_type,
                 data_base64=req.attachment.data_base64,
                 question=msg,
-            )
+            ),
+            allow_external=req.external_upload_consent and req.use_external_llm,
         )
         t = AIToolExecutionRecord(
             tool_name="analyseUploadedImage",
@@ -810,7 +866,7 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
                 tool_name="getSatelliteImagery",
                 execution_status="ok" if im.status == "live_stac_found" else "unavailable",
                 data_provenance="observed" if im.status == "live_stac_found" else "unavailable",
-                source="Element84 Earth Search STAC (Sentinel-2 L2A) + Natural Earth II",
+                source="Earth Search STAC (Sentinel-1, Sentinel-2, Landsat) + Natural Earth II",
                 timestamp_utc=im.timestamp_utc,
                 uncertainty_note=im.limitations[0],
                 summary=im.status_message,
@@ -1134,8 +1190,13 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
         )
 
     # Category filter commands ("show all agricultural satellites", "inactive satellites above India")
+    # A question mentioning science or weather is not a request to change the globe.
+    wants_filter = bool(re.search(r"\b(show|filter|display|highlight|list|enable|find)\b", low))
     for alias, (group_id, label) in _CATEGORY_ALIASES.items():
-        if alias in low:
+        category_only = low.startswith(alias) and (
+            len(low.split()) == 1 or "satellite" in low or "missions" in low
+        )
+        if alias in low and (category_only or wants_filter):
             commands.append(AIClientCommand(command="filter_categories", params={"groups": [group_id]}, label=f"Filter: {label}"))
             loc = _extract_location(low)
             if loc:
@@ -1249,6 +1310,21 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
                 suggestions=["What is its mission?", "Show me the predicted trajectory.", "Are any objects approaching it?"],
             )
 
+    # Give concise, local explanations even if the model is not configured.
+    topic = re.sub(r"[.?!]+$", "", msg.lower().strip())
+    definitions = {
+        "space debris": "Space debris is human-made material left in orbit after it stops serving a purpose. Examples include retired satellites, spent rocket stages and fragments.",
+        "debriswatch": "DebrisWatch shows predicted satellite positions, reviews published close approaches and lets you explore fictional safety exercises.",
+        "bruno": "I’m BRUNO, the DebrisWatch assistant. I can find satellites, explain their orbits and review available close-approach reports.",
+        "tca": "TCA is the time of closest approach. It tells you when two objects are predicted to be nearest, without proving they will collide.",
+        "a tle": "A two-line element set describes an orbit at a reference time. DebrisWatch uses it to predict positions. It contains no spacecraft health readings.",
+        "a conjunction": "A conjunction is a predicted close approach between objects in orbit. A close approach alone cannot confirm a collision.",
+    }
+    term = re.sub(r"^(?:what is|explain|define|who is) ", "", topic)
+    term = {"tle": "a tle", "conjunction": "a conjunction"}.get(term, term)
+    if req.language == "en" and term in definitions:
+        return _finalize_response(req, definitions[term], None, "Local definition", [], [], [], [], [])
+
     # Helpful contextual welcome / capability guide
     default_reply = (
         "Hello, I'm **DebrisWatch AI**. I operate on real DebrisWatch orbital tools — ask me to **locate a satellite** "
@@ -1256,6 +1332,13 @@ def handle_ai_chat(req: AIChatRequest) -> AIChatResponse:
         "**test degraded tracking**, **inspect satellite imagery** (e.g. `Kakinada`), **investigate an emergency**, "
         "**replay historical collisions**, or **generate a PDF/CSV/JSON report**."
     )
+    if topic not in {"hi", "hello", "hey", "help", "what can you do", "hello bruno", "hi bruno"}:
+        default_reply = _localized_core(
+            req.language,
+            "I don’t have a verified local answer for that. I can help with satellite searches, orbits and close approaches. Other questions may need a connected AI model.",
+            "स्थानीय जानकारी में इस सवाल का उत्तर नहीं मिला। आप उपग्रह, कक्षा या निकट आने वाली वस्तुओं के बारे में पूछ सकते हैं।",
+            "ఈ ప్రశ్నకు స్థానిక సమాచారం లేదు. ఉపగ్రహాల గురించి లేదా వాటి కక్ష్యల గురించి అడగండి.",
+        )
     return _finalize_response(
         req=req,
         reply=_localize_greeting(req.language, default_reply),

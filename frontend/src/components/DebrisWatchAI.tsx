@@ -5,7 +5,7 @@
  * image & file upload, and English/Telugu/Hindi Web Speech voice STT + TTS.
  */
 import { useEffect, useRef, useState } from "react";
-import { fetchAIStatus, sendAIChatStream } from "../engine/aiClient";
+import { fetchAIStatus, quickAnswer, sendAIChatStream } from "../engine/aiClient";
 import { downloadReportFile } from "../engine/reports";
 import type {
   AIActionCard,
@@ -213,6 +213,18 @@ export function DebrisWatchAI({
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  function stopAnswer() {
+    if (!abortRef.current) return;
+    abortRef.current.abort();
+    abortRef.current = null;
+    setStreaming(false);
+    setMessages(prev => prev.map((m, i) => i === prev.length - 1 && m.role === "assistant" && !m.response
+      ? { ...m, content: "Request stopped." } : m));
+  }
+  useEffect(() => {
+    if (!open) stopAnswer();
+    return () => { abortRef.current?.abort(); };
+  }, [open]);
 
   const endRef = useRef<HTMLDivElement>(null);
   const lastExtIdRef = useRef(0);
@@ -293,7 +305,7 @@ export function DebrisWatchAI({
 
   async function submitMessage(rawText?: string) {
     const text = (rawText ?? input).trim();
-    if ((!text && !attachment) || streaming) return;
+    if ((!text && !attachment) || streaming || abortRef.current) return;
     voice.stopSpeaking();
     const userMsgText = text || `Analyse uploaded file: ${attachment?.filename}`;
     const userItem: ChatMessageItem = {
@@ -310,6 +322,13 @@ export function DebrisWatchAI({
       content: "Thinking with DebrisWatch orbital tools…",
       timestampUtc: new Date().toISOString(),
     };
+    const instant = attachment ? null : quickAnswer(text, language, selectedSatellite, catalogRows.length);
+    if (instant) {
+      setMessages(prev => [...prev, userItem, {...asstPlaceholder, content: instant}]);
+      setInput(""); setStatusNotice(null); setShowHistory(false);
+      voice.speak(instant);
+      return;
+    }
     const local=attachment ? null : command(text);
     if(local){
       const reply=localAction(local,controls,catalogRows,!!selectedSatellite,language,exportConversationReport,()=>{
@@ -346,9 +365,11 @@ export function DebrisWatchAI({
         catalogRows,
         signal: ac.signal,
         onChunk: (partial) => {
+          if (ac.signal.aborted || abortRef.current !== ac) return;
           setMessages((prev) => prev.map((it) => (it.id === asstId ? { ...it, content: partial } : it)));
         },
       });
+      if (ac.signal.aborted || abortRef.current !== ac) return;
       setMessages((prev) =>
         prev.map((it) => (it.id === asstId ? { ...it, content: resp.reply, response: resp } : it))
       );
@@ -398,6 +419,7 @@ export function DebrisWatchAI({
   }
 
   function startNewConversation() {
+    stopAnswer();
     if (messages.length > 0) {
       setSavedSessions((prev) => [
         { id: `s-${Date.now()}`, title: messages[0].content.slice(0, 38), items: messages },
@@ -534,7 +556,7 @@ export function DebrisWatchAI({
             <div className="dw-ai-controls" onPointerDown={(e) => e.stopPropagation()}>
               <button className="dw-ai-icon-btn" title="New conversation" aria-label="New conversation" onClick={startNewConversation}>＋</button>
               <button className="dw-ai-icon-btn" title="Conversation history" aria-label="Conversation history" onClick={() => setShowHistory((s) => !s)}>☰</button>
-              <button className="dw-ai-icon-btn" title="Clear conversation" aria-label="Clear conversation" onClick={() => setMessages([])}>⌫</button>
+              <button className="dw-ai-icon-btn" title="Clear conversation" aria-label="Clear conversation" onClick={() => { stopAnswer(); setMessages([]); }}>⌫</button>
               <button className="dw-ai-icon-btn" title={minimized ? "Restore" : "Minimise"} aria-label={minimized ? "Restore AI chat" : "Minimise AI chat"} onClick={() => { setMinimized((m) => !m); if (maximized) setMaximized(false); }}>{minimized ? "□" : "−"}</button>
               <button className="dw-ai-icon-btn" title={maximized ? "Restore size" : "Maximise"} aria-label={maximized ? "Restore size" : "Maximise AI chat"} onClick={() => { setMaximized((m) => !m); setMinimized(false); }}>{maximized ? "❐" : "⤢"}</button>
               <button className="dw-ai-icon-btn" title="Close" aria-label="Close AI assistant" onClick={() => setOpen(false)}>×</button>
@@ -595,7 +617,7 @@ export function DebrisWatchAI({
                       <button
                         key={s.id}
                         className="dw-ai-sug-card"
-                        onClick={() => { setMessages(s.items); setShowHistory(false); }}
+                        onClick={() => { stopAnswer(); setMessages(s.items); setShowHistory(false); }}
                       >
                         {s.title}… ({s.items.length} turns)
                       </button>
@@ -710,7 +732,7 @@ export function DebrisWatchAI({
                     }}
                   />
                   {streaming ? (
-                    <button className="dw-ai-send-btn" onClick={() => { abortRef.current?.abort(); setStreaming(false); }}>
+                    <button className="dw-ai-send-btn" onClick={stopAnswer}>
                       Stop
                     </button>
                   ) : (

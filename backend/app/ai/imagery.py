@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, wait
 import base64
 from datetime import datetime, timedelta, timezone
 import struct
@@ -32,6 +33,11 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+# One bounded pool across requests. Wait for partial results only until the deadline.
+_SCENE_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bruno-scenes")
+SCENE_WAIT_SECONDS = 2.1
+
+
 def search_satellite_imagery(req: AIImagerySearchRequest) -> AIImagerySearchResponse:
     """Query free public Element84 Earth Search STAC (Sentinel-2 L2A) for real scene metadata & dates."""
     cfg = load_ai_config()
@@ -50,7 +56,6 @@ def search_satellite_imagery(req: AIImagerySearchRequest) -> AIImagerySearchResp
     ]
 
     scenes: list[AIImageryScene] = []
-    live_ok = False
 
     def _query_stac(
         collection: str,
@@ -72,7 +77,7 @@ def search_satellite_imagery(req: AIImagerySearchRequest) -> AIImagerySearchResp
         if cloud_filter:
             payload["query"] = {"eo:cloud_cover": {"lte": req.max_cloud_pct}}
         try:
-            with httpx.Client(timeout=4.5) as client:
+            with httpx.Client(timeout=1.7) as client:
                 res = client.post(cfg.stac_api_url, json=payload)
                 if res.status_code != 200:
                     return None
@@ -107,23 +112,19 @@ def search_satellite_imagery(req: AIImagerySearchRequest) -> AIImagerySearchResp
         except Exception:
             return None
 
-    recent = _query_stac("sentinel-2-l2a", "Sentinel-2 MSI (Optical L2A)", "optical", 10.0, start_recent, end_dt, "Latest Available", is_hist=False)
-    if recent:
-        scenes.append(recent)
-        live_ok = True
-    hist = _query_stac("sentinel-2-l2a", "Sentinel-2 MSI (Optical L2A)", "optical", 10.0, start_hist, end_hist, f"~{req.months_back} Months Prior", is_hist=True)
-    if hist:
-        scenes.append(hist)
-        live_ok = True
-    # Real Sentinel-1 SAR (cloud-independent) & Landsat 8/9 optical adapters
-    s1 = _query_stac("sentinel-1-grd", "Sentinel-1 SAR (GRD Radar)", "radar", 10.0, start_recent, end_dt, "Latest Radar", is_hist=False, cloud_filter=False)
-    if s1:
-        scenes.append(s1)
-        live_ok = True
-    l89 = _query_stac("landsat-c2-l2", "Landsat 8/9 OLI (Collection 2 L2)", "optical", 30.0, start_recent, end_dt, "Latest Landsat", is_hist=False)
-    if l89:
-        scenes.append(l89)
-        live_ok = True
+    requests = [
+        _SCENE_POOL.submit(_query_stac, "sentinel-2-l2a", "Sentinel-2 MSI (Optical L2A)", "optical", 10.0, start_recent, end_dt, "Latest Available", is_hist=False),
+        _SCENE_POOL.submit(_query_stac, "sentinel-2-l2a", "Sentinel-2 MSI (Optical L2A)", "optical", 10.0, start_hist, end_hist, f"~{req.months_back} Months Prior", is_hist=True),
+        _SCENE_POOL.submit(_query_stac, "sentinel-1-grd", "Sentinel-1 SAR (GRD Radar)", "radar", 10.0, start_recent, end_dt, "Latest Radar", is_hist=False, cloud_filter=False),
+        _SCENE_POOL.submit(_query_stac, "landsat-c2-l2", "Landsat 8/9 OLI (Collection 2 L2)", "optical", 30.0, start_recent, end_dt, "Latest Landsat", is_hist=False),
+    ]
+    ready, pending = wait(requests, timeout=SCENE_WAIT_SECONDS)
+    for task in pending:
+        task.cancel()
+    for task in requests:
+        if task in ready and (scene := task.result()) is not None:
+            scenes.append(scene)
+    live_ok = bool(scenes)
 
     # Always include transparent bundled local reference layer descriptor so users know what IS offline-available
     scenes.append(
@@ -171,14 +172,16 @@ def search_satellite_imagery(req: AIImagerySearchRequest) -> AIImagerySearchResp
 
     status = "live_stac_found" if live_ok else "public_reference_only"
     msg = (
-        f"Retrieved {sum(1 for s in scenes if s.is_live_fetched)} Sentinel-2 L2A scene(s) from public Earth Search STAC plus local reference layers."
+        f"Retrieved {sum(1 for s in scenes if s.is_live_fetched)} satellite scene(s) from Earth Search alongside local reference layers."
         if live_ok
         else (
-            "External Sentinel-2 STAC service returned no matching cloud-filtered scene or is offline/unreachable. "
+            "No matching satellite scene was available in time. "
             "Showing honestly labeled local Natural Earth II reference metadata (zero live satellite imagery fabricated)."
         )
     )
 
+    if pending:
+        msg += " Some searches timed out. Coverage may be incomplete."
     return AIImagerySearchResponse(
         location_name=req.location_name,
         lat_deg=req.lat_deg,
@@ -263,7 +266,7 @@ def _inspect_jpeg_dims(raw: bytes) -> tuple[int | None, int | None]:
     return None, None
 
 
-def analyse_uploaded_image(req: AIImageAnalysisRequest) -> AIImageAnalysisResponse:
+def analyse_uploaded_image(req: AIImageAnalysisRequest, *, allow_external: bool = True) -> AIImageAnalysisResponse:
     """Safely validate and analyse an uploaded satellite image (local pixel statistics + optional Vision LLM)."""
     allowed = {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"}
     if req.mime_type.lower() not in allowed:
@@ -318,10 +321,10 @@ def analyse_uploaded_image(req: AIImageAnalysisRequest) -> AIImageAnalysisRespon
     cfg = load_ai_config()
     api_key = get_secret_api_key()
     method = "Local Header & RGB Spectral-Ratio Heuristic (No external paid API)"
-    if cfg.vision_model and api_key and cfg.provider in ("openai", "custom"):
+    if allow_external and cfg.vision_model and api_key and cfg.provider in ("openai", "custom"):
         try:
             url = (cfg.base_url.rstrip("/") if cfg.base_url else "https://api.openai.com/v1") + "/chat/completions"
-            with httpx.Client(timeout=18.0) as client:
+            with httpx.Client(timeout=2.0) as client:
                 r = client.post(
                     url,
                     headers={"Authorization": f"Bearer {api_key}"},

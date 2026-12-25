@@ -1,0 +1,21 @@
+Merge the BRUNO response-time update from the extracted DebrisWatch_BRUNO_Fast.zip into my current DebrisWatch project. Work from a recoverable checkpoint, preserve newer local work, and compare the source files before editing. Keep the current application as the primary project. Preserve the existing gesture directions, dashboard, data, credentials and application settings. Do not copy secrets into a report or send data to a new AI provider.
+
+Review and merge these files from the extracted DebrisWatch folder.
+
+- backend/app/ai/agent.py
+- backend/app/ai/imagery.py
+- backend/app/ai/router.py
+- backend/app/ai/tools.py
+- backend/app/main.py
+- backend/app/scenario_cache.py
+- backend/tests/test_bruno_timing.py
+- frontend/src/components/DebrisWatchAI.tsx
+- frontend/src/engine/aiClient.ts
+- frontend/tests/responseTime.test.ts
+- BRUNO_GUIDE.md
+
+Preserve both the backend and frontend response budgets. Keep the parallel imagery lookup, validation of saved simulation variants, local satellite answers and cancellation logic. Do not report a timeout as a verified answer. Do not substitute simulated events for current data. Use the existing AI configuration if available. Keep external attachment analysis opt-in.
+
+Run the backend tests with the project Python environment and python -m pytest -q backend/tests. In frontend, run npm.cmd test and npm.cmd run build. Restart the existing backend and frontend preview processes after rebuilding, avoiding duplicate servers. Use the project setup guide if no server is running. Reload the application so the new service worker is active.
+
+Measure elapsed time from a typed submission or completed speech transcript until a meaningful answer appears. Try a satellite comparison, a selected-object question, a saved demonstration, and a general question. Simulate an unresponsive endpoint and check that the input is released, no unwanted globe actions run and the next question works. Record answer times separately from timeouts. Report any slow responses, missing provider settings, failed tests and unverified physical microphone behaviour. Do not publish or deploy the project.

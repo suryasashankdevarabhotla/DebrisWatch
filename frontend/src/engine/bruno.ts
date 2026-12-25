@@ -1,7 +1,21 @@
+import type { Camera } from "cesium";
 import type { Nearby, Target } from "./gestureSelection";
 import type { HandAction } from "./handPoses";
 import type { SupportedLanguage } from "../types/ai";
 import type { Satellite } from "./world";
+
+// A pinch drags the visible surface. The camera must orbit in the opposite
+// direction on both axes, as it does for Cesium's native mouse drag.
+export function dragGlobe(
+  camera: Pick<Camera, "rotateRight" | "rotateUp">,
+  dx: number,
+  dy: number,
+  gain: number,
+) {
+  const angle = (delta: number) => Math.max(-0.12, Math.min(0.12, -delta)) * gain;
+  if (dx) camera.rotateRight(angle(dx));
+  if (dy) camera.rotateUp(angle(dy));
+}
 
 export type GlobeControl = {
   available: boolean;

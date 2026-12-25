@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from .scenario_cache import saved_scenarios
 from .health import evaluate_health_telemetry
 from .robustness import NOISY_DEFAULT_SEED
 from .scenarios import (
@@ -29,34 +28,11 @@ from .schemas import (
 )
 from .tle import SGP4PropagationError, TLEValidationError
 
-_BUNDLE_PATH = Path(__file__).resolve().parents[2] / "frontend" / "public" / "data" / "offline-bundle.v1.json"
-_PREWARMED_SCENARIO_JSON: dict[tuple[str, str], bytes] = {}
-
-
-def _load_prewarmed_scenarios() -> None:
-    """Hydrate in-memory fast-path cache from the engine-generated versioned snapshot if current."""
-    _PREWARMED_SCENARIO_JSON.clear()
-    if not _BUNDLE_PATH.exists():
-        return
-    try:
-        parsed = json.loads(_BUNDLE_PATH.read_text(encoding="utf-8"))
-        if parsed.get("schema_version") != SCHEMA_VERSION:
-            return
-        for sid, by_var in parsed.get("results", {}).items():
-            if not isinstance(by_var, dict):
-                continue
-            for var, payload in by_var.items():
-                _PREWARMED_SCENARIO_JSON[(sid, var)] = json.dumps(payload).encode("utf-8")
-    except Exception:
-        _PREWARMED_SCENARIO_JSON.clear()
-
-
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Hydrate saved deterministic scenario payloads from validated bundle without blocking startup."""
-    _load_prewarmed_scenarios()
+    saved_scenarios()
     yield
-    _PREWARMED_SCENARIO_JSON.clear()
 
 
 app = FastAPI(
@@ -98,10 +74,8 @@ def get_scenario_simulation(
     variant: TrackingVariant = Query(default="nominal"),
     seed: int = Query(default=NOISY_DEFAULT_SEED),
 ):
-    if seed == NOISY_DEFAULT_SEED and not _PREWARMED_SCENARIO_JSON:
-        _load_prewarmed_scenarios()
     if seed == NOISY_DEFAULT_SEED:
-        cached_raw = _PREWARMED_SCENARIO_JSON.get((scenario_id, variant))
+        cached_raw = saved_scenarios().get((scenario_id, variant))
         if cached_raw is not None:
             return Response(content=cached_raw, media_type="application/json")
     try:

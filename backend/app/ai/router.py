@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Iterator
+from typing import AsyncIterator
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
@@ -34,22 +34,16 @@ def api_ai_status() -> dict:
 
 
 @ai_router.post("/chat", response_model=AIChatResponse)
-def api_ai_chat(req: AIChatRequest) -> AIChatResponse:
-    return handle_ai_chat(req)
+async def api_ai_chat(req: AIChatRequest) -> AIChatResponse:
+    return await handle_ai_chat(req)
 
 
 @ai_router.post("/chat/stream")
-def api_ai_chat_stream(req: AIChatRequest) -> StreamingResponse:
-    """Server-Sent Events streaming wrapper emitting chunked tokens + final structured payload."""
-    resp = handle_ai_chat(req)
-
-    def _event_gen() -> Iterator[str]:
-        words = resp.reply.split(" ")
-        for idx in range(0, len(words), 4):
-            piece = " ".join(words[idx : idx + 4])
-            if idx > 0:
-                piece = " " + piece
-            yield f"event: chunk\ndata: {json.dumps({'text': piece})}\n\n"
+async def api_ai_chat_stream(req: AIChatRequest) -> StreamingResponse:
+    """Open the stream immediately and deliver the ready reply without simulated typing."""
+    async def _event_gen() -> AsyncIterator[str]:
+        resp = await handle_ai_chat(req)
+        yield f"event: chunk\ndata: {json.dumps({'text': resp.reply})}\n\n"
         yield f"event: complete\ndata: {resp.model_dump_json()}\n\n"
 
     return StreamingResponse(

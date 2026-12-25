@@ -4,6 +4,31 @@
 
 The bottom-right cyan orb opens the mission assistant. The same control is available under **••• → AI Assistant · BRUNO**. You can drag the assistant header on a desktop, minimise it to see more of Earth, or close it. Mouse and touch controls do not require microphone or camera access.
 
+## Fast replies · 25 December 2026
+
+This build targets a useful response within four seconds of sending a typed question or receiving a final speech transcript. For a project already running in Antigravity, open ANTIGRAVITY_FAST_REPLIES.txt in this folder and paste the instructions into your agent. For a new installation follow the steps below.
+
+- Greetings, catalogue counts and common questions about a selected satellite can be answered in the browser. Try “What is its altitude?” after pinning a satellite.
+- For a comparison, try “Compare ISS and Hubble”. The backend returns calculated catalogue answers directly when no additional explanation is needed.
+- The fixed fictional encounter uses the same versioned, validated saved exercise as the globe. A missing or incompatible exercise falls back to calculation. Current alerts and individual conversations are never served from this exercise cache.
+- Image searches run in parallel. Slow or missing sources can leave gaps. The result identifies incomplete coverage or reference imagery.
+- The backend targets 3.05 seconds in total, with up to 2.5 seconds of that budget for an optional model. If the model is slow, BRUNO keeps available tool results. The browser stops waiting for the request at 3.6 seconds. A timeout gives an explicit notice and releases the chat. A user cancellation suppresses late actions.
+- The four-second target excludes microphone transcription, time to speak a whole reply, page startup and the completion of any separate simulation launched in the dashboard. Busy devices and external services can cause delays. A general-purpose AI model must already be configured to answer questions outside BRUNO's built-in tools and explanations. The ZIP includes no API keys.
+
+### Verification notes
+
+Single-run measurements in a test environment with Chromium and a local API. Times vary by device and configuration. Browser measurements end when reply text is available in the page. The voice case used a simulated transcript and speech service.
+
+| Browser test | Elapsed | Result |
+|---|---:|---|
+| Loaded catalogue count | 5 ms | Local answer |
+| Definition of space debris | 34 ms | Local API answer |
+| Comparison of ISS and Hubble | 104 ms | Catalogue comparison |
+| Spoken TCA question | 48 ms | Definition passed to speech output |
+| Deliberately stalled connection | 3.61 s | Timeout notice, next request succeeded |
+
+In a separate local API test, the first request for the fixed avoidance demo took 0.75 seconds using the saved replay, compared with 4.60 seconds when recalculated. A simulated five-second model delay returned the local ISS result in 2.74 seconds. A question with no matching local answer returned an unavailable notice in 2.51 seconds. These checks do not establish live provider or physical-device performance.
+
 ## Start on Windows
 
 1. Extract the entire ZIP into a **new folder** and open the inner DebrisWatch folder in Antigravity. Keep your previous project separate. Close any previous development servers on ports 4173 and 8000.
