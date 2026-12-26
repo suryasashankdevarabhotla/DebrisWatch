@@ -1,21 +1,48 @@
 # Python
 .venv/
+venv/
 __pycache__/
 *.py[cod]
+*$py.class
 .pytest_cache/
 .coverage
+htmlcov/
+*.egg-info/
 
 # Node / Frontend
 frontend/node_modules/
+node_modules/
 frontend/dist/
+dist/
 frontend/.vite/
 *.tsbuildinfo
 *.local
 
+# Environment files & secrets (never commit real credentials)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials.json
+
+# Archives & temporary exports
+*.zip
+*.tar.gz
+*.7z
+
 # OS / IDE / Logs
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
 *.log
+npm-debug.log*
 playwright-report/
 test-results/
 perf_e2e_report.json
+.venv/bruno-installed
+
+# Optional local operator telemetry (confidential / runtime only)
+operator_health*.json

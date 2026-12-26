@@ -1,151 +1,223 @@
 # DebrisWatch
 
-> **BRUNO edition · 24 December 2026**  
-> Extract the full archive into a new folder. Open that folder in Antigravity. On Windows, run **Start_BRUNO.cmd** for first-time setup and launch. See [BRUNO_GUIDE.md](BRUNO_GUIDE.md) for prerequisites, gestures, microphone permissions, test results and limitations. The older performance reports describe earlier builds.
+**Interactive 3D Space Situational Awareness, Collision Risk Analysis & Orbital Safety Simulator**
 
+**Hackathon:** AICUXORA 2027  
+**Domain:** Space Technology (Problem Statement 1)  
+**Institution:** Aditya University, Kakinada  
 
-**AICUXORA 2027 · Space Technology · Statement 1**
-
-DebrisWatch is an installable, offline-capable civilian orbital-traffic and collision-avoidance simulator for **Windows PCs/laptops** and **Android phones/tablets**.
-
-> **Civilian Safety Notice:** Build strictly for civilian orbital safety and educational simulation. All avoidance maneuvers are simulated against fictional scenarios or read-only orbital catalogs; DebrisWatch never connects to or commands real spacecraft.
+> **Civilian Safety & Simulation Notice:** DebrisWatch is built strictly for civilian orbital safety, education, and collision-avoidance simulation. All avoidance maneuvers, telemetry faults, launch insertion checks, and re-entry footprints are simulated or derived from dated public archives. DebrisWatch never connects to or commands real spacecraft, never issues operational clearance, and is not certified by NASA ORSAT/DAS or ESA DRAMA/SCARAB.
 
 ---
 
-## Features & Organizer Challenges Implemented
+## Screenshots
 
-- **A. Orbit Propagation & Reference Frames**:
-  - Curated, dated CelesTrak GP public TLE snapshot ([`backend/data/public_tle_snapshot.tle`](backend/data/public_tle_snapshot.tle), fetched `2026-12-06T06:07:30Z`, 32 objects).
-  - Strict TLE parser with Modulo-10 checksum validation, orbital bounds checks, and explicit SGP4 error reporting ([`backend/app/tle.py`](backend/app/tle.py)).
-  - Explicit inertial comparison (`TEME`/`J2000` at equal UTC) vs Earth-fixed (`ITRF/ECEF`) 3D globe coordinates, tested against Vallado reference vectors ([`backend/app/frames.py`](backend/app/frames.py)).
-- **B. Closest Approach & Collision Probability (`Pc`)**:
-  - Coarse grid screening + kinematic linear-chord / approaching-to-receding brief-encounter guard + Brent local TCA refinement ([`backend/app/screening.py`](backend/app/screening.py)).
-  - Reference-tested 2D encounter B-plane collision probability (`Simulated Pc`) via exact 1D `erf` quadrature ([`backend/app/probability.py`](backend/app/probability.py)).
-  - Public TLE-only events and missing-covariance variants strictly report **`Pc unavailable`** (never `0` or a fabricated percentage).
-  - Intersecting orbits phased in time (Replay 1) do not trigger false collision alerts.
-- **C. Adaptive Risk Ranking**:
-  - Combines `Simulated Pc`, time remaining to TCA, uncertainty envelope width, and epoch freshness ([`backend/app/ranking.py`](backend/app/ranking.py)), clearly separating **`Proven High Risk`** from **`Uncertain — Review Required`** and assigning a separate **`Screening Priority`** when `Pc` is unavailable, with explainable rank drivers and distance-only baseline comparisons.
-- **D. Simulated Avoidance**:
-  - Compares `No Action` against multiple RTN impulsive burn options propagated with the identical documented `DOP853` $J_2$+Drag model ([`backend/app/maneuver.py`](backend/app/maneuver.py), never editing TLEs).
-  - Re-screens post-burn trajectories across the supplied scenario objects, rejects options failing fuel, mission, secondary conjunction, or uncertainty-clearance constraints, and recommends the lowest-cost qualifying burn.
-- **E. Robustness Variants**:
-  - **Nominal**, **Stale** (42h drag drift + probability dilution), **Incomplete** (missing covariance stays null -> `Pc unavailable`), and **Noisy** (fixed seed `2027042`) recompute all outputs and visibly shift priority and avoidance recommendations ([`backend/app/robustness.py`](backend/app/robustness.py)).
-- **3D Globe, Encounter View, 2D Fallback & Offline PWA**:
-  - Persistent CesiumJS 3D globe with locally bundled **Natural Earth II** imagery (zero live imagery or tokens), UTC clock-driven day/night lighting, clickable orbits, Encounter close-up with 3σ RTN uncertainty ellipsoid & scale legend, synchronized distance-vs-time chart, Android touch bottom sheet (portrait/landscape), keyboard controls, reduced-motion support, functional 2D Canvas fallback, and precached offline PWA.
+| BRUNO Assistant & 3D Globe | Hand-Gesture Selection (Desktop) | Mobile Touch Layout |
+| :---: | :---: | :---: |
+| ![DebrisWatch BRUNO Assistant beside 3D Earth](docs/BRUNO_Preview.png) | ![Desktop hand gesture satellite selection](docs/Gesture-desktop.png) | ![Phone layout preview](docs/Gesture-phone.png) |
 
 ---
 
-## One-Click Replay Presets
+## Project Overview
 
-1. **Replay 1 · Harmless Crossing**: Phased crossing orbits intersecting geometrically at the equator (~0.1 km MOID) but arriving ~17 minutes apart (`> 6,800 km` actual separation, zero false alert).
-2. **Replay 2 · Critical Conjunction**: `CIVSAT-1` vs `DEBRIS-ALPHA` (`0.096 km` separation, `Simulated Pc: 1.35e-03`) with feasible `Option A` (`0.36 m/s`, recommended), higher-cost `Option B` (`0.922 m/s`, qualifies), `Option C` (rejected on secondary conjunction re-screening), and `Option D` (rejected on fuel & mission constraints).
-3. **Replay 3 · Degraded Tracking**: Same encounter recomputed under **Stale** (diluted `Pc`, `Option A` fails 2.5σ clearance, switching recommendation to `Option B` `0.922 m/s`), **Incomplete** (`Pc unavailable`, burn held), and **Noisy** (deterministic seed `2027042`).
+DebrisWatch turns complex orbital tracking, conjunction assessment, atmospheric re-entry, and telemetry anomaly data into a single full-screen interactive **3D Earth** web application (installable **PWA** for Windows and Android) backed by a **Python / FastAPI** scientific simulation engine.
+
+A first-time user can immediately:
+1. Explore **15,774** active public catalog objects (plus **38** curated non-operational payloads and a **32-object** reference TLE snapshot) on a realistic CesiumJS globe.
+2. Search by satellite name or NORAD ID, inspect hover/pinned cards with 30-minute predicted trajectories, and filter across **16 color-coded mission categories**.
+3. Run full-catalog collision screening, inspect published close approaches, and replay fictional conjunction scenarios comparing **No Action** against simulated avoidance burns under **Nominal, Stale, Incomplete, and Noisy** tracking.
+4. Explore **atmospheric re-entry survival & ground exposure**, **launch monitoring**, **historical replays** (Iridium 33 × Cosmos 2251 and ERS-2), **automated emergency alerts**, and **BRUNO** — an optional voice, chat, and webcam hand-gesture mission assistant.
 
 ---
 
-## Repeatable Windows PowerShell Setup, Tests & Launch
+## Problem Statement
 
-### Prerequisites
-- Windows 10/11 with **Python 3.12+** and **Node.js 20+** (`npm.cmd`)
-- Google Chrome or Microsoft Edge
+As mega-constellations and orbital debris populations expand, operators, researchers, and students face fragmented tools that often obscure the boundary between **measured data**, **predicted orbits**, and **assumed uncertainty**. Simple distance-only alerts trigger false alarms on phased crossing orbits, miss brief high-speed encounters between coarse time steps, or hide whether a probability estimate is physically grounded.
 
-### Configuration (Zero API Keys or Database Setup Required)
-- **API Keys / Tokens:** None required. Zero `.env` file is needed. DebrisWatch uses unauthenticated CelesTrak snapshots in [`backend/data/`](backend/data/) and bundles **Natural Earth II** imagery + CesiumJS WebGL workers locally from `node_modules/cesium` during build/dev (`CESIUM_BASE_URL="/cesium/"` in [`frontend/vite.config.ts`](frontend/vite.config.ts)).
-- **Database:** None required. Scenarios, TLE snapshots, and precomputed offline snapshots are stored in versioned files (`backend/data/` and `frontend/public/data/offline-bundle.v1.json`).
-- **Android Packaging:** Delivered as an installable, touch-adapted **PWA** (`frontend/public/manifest.webmanifest`, `frontend/public/sw.js`, icons in `frontend/public/icons/`); no separate Gradle/Android Studio project is required.
-- **Port & Proxy Wiring:** FastAPI listens on `http://127.0.0.1:8000`, and [`frontend/vite.config.ts`](frontend/vite.config.ts) proxies `/api/*` to `http://127.0.0.1:8000` for both Vite preview (`4173`) and Vite dev (`5173`).
+---
 
-### 1. Backend Setup & Tests
+## Proposed Solution
+
+DebrisWatch integrates end-to-end civilian orbital safety workflows inside one persistent, dark-glass **3D Earth** interface with strict provenance labeling:
+- **Zero-database, offline-capable PWA** using versioned local snapshots (`offline-bundle.v1.json`, `master-bundle.v1.json`, `reentry-practice.v1.json`) and a precached Service Worker.
+- **Physics-grounded backend (`FastAPI`, `SGP4`, `NumPy`, `SciPy`)** separating propagation, reference frames, screening, 2D B-plane probability (`Simulated Pc`), 6×6 Clohessy–Wiltshire covariance propagation, adaptive ranking, `DOP853` $J_2$+drag maneuver simulation, and re-entry ablation.
+- **Honest uncertainty communication**: public TLE-only events always display **`Pc unavailable`** (never `0` or invented percentages); disconnected health telemetry always displays **`Health data unavailable`** / `PURPLE`; missing re-entry component data displays **`Survival estimate unavailable`**.
+
+---
+
+## Key Innovations
+
+1. **Multi-Interval Brief-Encounter Screening with Pairwise Curvature Guard**: Preserves all qualifying intervals (avoiding missed repeat passes), bounds motion between coarse samples, refines each candidate with Brent minimization, and groups continuous passes into distinct review events across both Python (`global_screening.py`) and the browser Web Worker (`globalScreening.worker.ts`).
+2. **Simultaneous Uncertainty-Aware Avoidance & Degraded Tracking Robustness**: Re-screens candidate RTN impulsive burns with `DOP853` $J_2$+drag (never editing TLEs) and demonstrates how **Stale**, **Incomplete**, and **Noisy** tracking visibly shift risk rank and optimal maneuver choice.
+3. **BRUNO Fast Mission Assistant with Local Hand-Gesture Control**: Combines a lightweight Three.js wireframe orb, local MediaPipe hand tracking (running inside a Web Worker with zero frame upload), smart satellite snapping + 3× magnifier lens + cluster cycling, wake-word / EN-HI-TE voice controls, `scenario_cache.py`, and `< 4 s` targeted local response budgets.
+4. **Educational Re-entry & Equal-Area Ground Exposure**: Separates manual ellipses from seeded Monte Carlo `USSA-1976` RK4 ablation simulations, splits antimeridian (`±180°`) contours cleanly, and computes exact deduplicated LAEA polygon unions (`COVERAGE_UNAVAILABLE` stays distinct from zero overlap).
+5. **Reversible Feature Switches & Offline Resilience**: AI, Master modules, and Re-entry modules toggle cleanly via environment variables; the entire core demo runs offline once precached.
+
+---
+
+## Data Honesty: Live vs. Refreshed vs. Cached vs. Predicted vs. Simulated
+
+DebrisWatch explicitly distinguishes every data tier in the UI, API responses, and reports:
+
+| Data Tier | Examples in DebrisWatch | Important Caveat |
+| :--- | :--- | :--- |
+| **Live (Optional / On-Demand)** | Element84 Earth Search STAC imagery metadata, optional external AI/vision LLM (`AI_PROVIDER`), browser OSM street tiles (`Streets` / `Auto` mode below ~610 km), optional local operator health JSON (`DEBRISWATCH_HEALTH_FILE`), optional Launch Library 2 fetch | Requires internet or configured local file; never fabricated when unreachable |
+| **Periodically Refreshed** | CelesTrak active GP OMM catalog & SOCRATES screening CSV via backend endpoints when online | Refresh timestamps and data age are always shown; old observations never appear fresh |
+| **Cached Snapshots** | `world-catalog.json` (`15,774` rows, `2026-12-11T05:01:48Z`), `world-events.json` (`8,983` rows, `2026-12-11T05:02:31Z`), `public_tle_snapshot.tle` (`32` objects, `2026-12-06T06:07:30Z`), Natural Earth II / Blue Marble imagery, GeoNames / Natural Earth / LGD 2023 India atlas | Fixed snapshots; orbital error grows with element age |
+| **Predicted Positions & Geometry** | SGP4/SDP4 orbital propagation (`python-sgp4` & `satellite.js`), 30-minute yellow trajectories, predicted closest approach (TCA), miss distance & relative speed | Model predictions from GP elements, **not** live telemetry or guaranteed collisions; **`Pc unavailable`** without valid covariance |
+| **Simulated Scenarios** | Replays 1–3 (`CIVSAT-1` vs `DEBRIS-ALPHA/BETA/GAMMA`), Demo 7/8/9, 6×6 CW STM exercise, maneuver Δv alternatives, re-entry survival & Kakinada residential exercise, `Iridium 33 × Cosmos 2251` & `ERS-2` historical visual replays | Explicitly labeled fictional exercises or illustrative replays; never operational instructions |
+
+---
+
+## Implemented Features
+
+- **3D Globe & Monitoring**: Full-screen CesiumJS Earth, 2D Canvas fallback (`/?mode=2d`), local Natural Earth II + optional OpenStreetMap street zoom, **16 color-coded satellite categories** (with 38 inactive payloads), search by name / NORAD ID, hover & tap-to-pin cards, yellow 30-min trajectory, ocean landmarks (**Point Nemo**, offshore markers, 2023 archive), `Low / Balanced / High / Ultra` quality presets.
+- **Orbital Screening & Conjunction Lab**: Strict Mod-10 TLE validation, `TEME ↔ J2000 ↔ ITRF` frame conversion, full-catalogue spatial-voxel screening (`15m–24h`) with cancellation & paging, 2D B-plane `Simulated Pc`, adaptive risk ranking, **Nominal / Stale / Incomplete / Noisy** robustness variants, and **4-option RTN maneuver comparison** with optional post-maneuver `J2000 ECI` catalog re-screening.
+- **6×6 Uncertainty & CCSDS Imports**: Clohessy–Wiltshire STM + diffusion propagation, Monte Carlo validation, strict CDM/OEM/OPM validation (rejecting incomplete diagonal-only claims as full measured covariance), and 3D `1σ/2σ/3σ` RTN ellipsoids.
+- **Emergency Alerts & Telemetry XAI**: 5-tier severity (`GREEN / YELLOW / ORANGE / RED / PURPLE`), seeded Isolation Forest + EWMA anomaly detection, 8-field XAI rationale, operator file ingestion with deduplication & expiry, compact automatic incident card, hypothetical INR loss calculator (user-supplied assumptions only), and recovery comparison exercises.
+- **Launch Monitoring, History & Re-entry**: Launch manifest with honest `Tracking unavailable`, CSV/JSON ascent trajectory screening, `Iridium 33 × Cosmos 2251 (2009)` & `ERS-2 (2024)` replays, RK4 `USSA-1976` survival ablation, ±180° split Monte Carlo footprints, exact LAEA overlap math, and observation conflict auditing.
+- **BRUNO AI Assistant, Imagery & Gestures**: Floating Three.js orb + draggable glass chat, satellite context chip, English / Hindi / Telugu local routing & Web Speech voice, `scenario_cache.py` fast replies, Element84 STAC Sentinel-2 (plus Sentinel-1 / Landsat 8/9 adapters) parallel imagery search, local image inspection, PDF 1.4 / CSV / JSON / GeoJSON report exports, and local MediaPipe webcam hand controls (point-to-dwell, pinch-drag, two-hand zoom, 3× magnifier, cluster cycling, camera diagnostics wizard).
+
+See [FEATURES.md](FEATURES.md) for the complete module-by-module status matrix.
+
+---
+
+## Technology Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Frontend & PWA** | React `19.3.1`, TypeScript `5.9.3`, Vite `6.4.1`, CesiumJS `1.148.1`, `satellite.js` `^7.2.0`, Three.js `0.188.0`, `@mediapipe/tasks-vision` `0.10.35`, Web Workers, Service Worker (`sw.js`) |
+| **Backend API & Physics** | Python `3.12+`, FastAPI `0.141.1`, Uvicorn `0.53.0`, Pydantic `2.13.5`, `sgp4` `2.27`, NumPy `2.5.3`, SciPy `1.18.1` |
+| **Testing & Tooling** | `pytest` `9.1.1`, `httpx` `0.28.1`, Vitest `3.2.7`, `playwright-core` `^1.65.2` |
+| **Storage** | Zero-database architecture — versioned JSON, GeoJSON, binary atlas (`.bin`), and `.tle` files |
+
+---
+
+## Repository Structure
+
+```text
+DebrisWatch/
+├── backend/
+│   ├── app/                  # FastAPI routers, SGP4, frames, screening, Pc, maneuver, CW STM, XAI, re-entry & AI
+│   │   ├── ai/               # BRUNO AI agent, tool planner, STAC imagery, schemas & router
+│   │   └── reentry/          # Atmosphere/ablation, footprint MC, LAEA geography, observations & router
+│   ├── data/                 # public_tle_snapshot.tle (32 objects) & public_tle_metadata.json
+│   ├── tests/                # 14 pytest modules (77 scientific, API, AI, re-entry & timing tests)
+│   └── requirements.txt      # Pinned Python dependencies
+├── frontend/
+│   ├── public/
+│   │   ├── atlas/            # Natural Earth, GeoNames & LGD 2023 India vector/index files
+│   │   ├── bruno/            # Local MediaPipe hand_landmarker.task & WASM runtime
+│   │   ├── data/             # world-catalog.json, world-events.json, offline/master/reentry bundles
+│   │   ├── icons/            # PWA regular & maskable icons
+│   │   ├── manifest.webmanifest
+│   │   └── sw.js             # Versioned offline Service Worker template
+│   ├── src/
+│   │   ├── components/       # WorldGlobe, EarthMap, BrunoOrb, DebrisWatchAI, MasterMenus, ReentryPanel, etc.
+│   │   ├── engine/           # Clients, categories, bruno, handTracker, gestureSelection, reports, etc.
+│   │   └── workers/          # world, orbit, globalScreening, handDetection & reentryParse workers
+│   ├── tests/                # 16 Vitest modules (69 frontend & regression tests)
+│   ├── package.json
+│   └── package-lock.json
+├── scripts/                  # Offline bundle generators, SW finalizer, icon generator & E2E verifiers
+├── docs/                     # Deep technical guides, licenses, examples & preview screenshots
+├── .env.example              # Safe placeholder config template (zero secrets)
+├── .gitignore
+├── Start_BRUNO.cmd           # One-click Windows setup & launcher
+├── launch_debriswatch.ps1    # PowerShell local launcher (:8000 + :4173)
+├── README.md
+├── PROJECT_DOCUMENTATION.md
+├── INSTALLATION.md
+├── FEATURES.md
+├── BUSINESS_USE_CASE.md
+├── FUTURE_ROADMAP.md
+├── DATA_SOURCES.md
+├── ARCHITECTURE.md
+└── TESTING.md
+```
+
+---
+
+## Quick Start (Windows)
+
+See [INSTALLATION.md](INSTALLATION.md) for complete setup details, troubleshooting, PWA installation, and optional `.env` configuration.
+
+### Option A — One-Click Windows Launcher
+Double-click **`Start_BRUNO.cmd`** from the repository root (requires Python 3.12+ and Node.js 20+/24+ with npm). It creates `.venv`, installs dependencies, builds `frontend/dist`, starts both local servers, and opens `http://127.0.0.1:4173/`.
+
+### Option B — Manual PowerShell Setup & Run
 
 ```powershell
-# Create virtual environment and install pinned Python dependencies
-python -m venv .venv
+# 1. Backend setup
+py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 
-# Run all 60 scientific, validation, uncertainty, screening, XAI, reentry, and API tests
-.\.venv\Scripts\python.exe -m pytest backend\tests -v
+# 2. Frontend setup & production build
+Set-Location frontend
+npm.cmd ci
+npm.cmd run build
+Set-Location ..
 
-# Regenerate precomputed offline snapshot bundles
-.\.venv\Scripts\python.exe scripts\generate_offline_bundle.py
-.\.venv\Scripts\python.exe scripts\generate_master_bundle.py
-.\.venv\Scripts\python.exe scripts\generate_reentry_practice.py
+# 3. Terminal 1 — Start FastAPI backend (http://127.0.0.1:8000)
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+
+# 4. Terminal 2 — Start Vite production PWA preview (http://127.0.0.1:4173)
+Set-Location frontend
+node node_modules\vite\bin\vite.js preview --host 127.0.0.1 --port 4173 --strictPort
 ```
 
-### 2. Frontend Setup, Unit Tests & Production PWA Build
+Open **`http://127.0.0.1:4173/`** in Microsoft Edge or Google Chrome (`http://127.0.0.1:4173/?mode=2d` for 2D fallback; `http://127.0.0.1:8000/docs` for OpenAPI).
+
+---
+
+## Testing
+
+Detailed verification results, benchmarks, and test commands are documented in [TESTING.md](TESTING.md).
 
 ```powershell
-cd frontend
-npm.cmd install
+# Backend (77 pytest tests)
+.\.venv\Scripts\python.exe -m pytest -q backend\tests
+
+# Frontend (69 Vitest tests across 16 files)
+Set-Location frontend
 npm.cmd test
 npm.cmd run build
-cd ..
 ```
-
-### 3. Run the Application Locally (Windows)
-
-Open two PowerShell terminals in the repository root:
-
-**Terminal 1 — FastAPI Simulation Backend (`http://127.0.0.1:8000`):**
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
-```
-
-**Terminal 2 — Production PWA Frontend (`http://127.0.0.1:4173`):**
-```powershell
-cd frontend
-.\node_modules\.bin\vite.cmd preview --host 127.0.0.1 --port 4173 --strictPort
-```
-*(Or for Vite hot-reload development without service-worker precaching: `npm.cmd run dev` on `http://127.0.0.1:5173`.)*
-
-**Open DebrisWatch locally:**
-```powershell
-Start-Process "http://127.0.0.1:4173"
-```
-(Or open `http://127.0.0.1:4173` in Microsoft Edge or Google Chrome; use `http://127.0.0.1:4173/?mode=2d` for 2D fallback mode and `http://127.0.0.1:8000/docs` for the FastAPI OpenAPI explorer.)
 
 ---
 
-## Installing as an App (PWA) & Offline Testing
+## Dataset Sources & Attribution
 
-1. Open the app over HTTPS (or `http://127.0.0.1:4173` locally).
-2. Wait for the header status badge to display **`Offline demo ready`** (meaning the shell, Natural Earth II tiles, Cesium assets, and `offline-bundle.v1.json` finished precaching).
-3. **Windows Edge / Chrome**: Click the **Install** icon in the address bar (or Menu → *Apps → Install this site as an app*).
-4. **Android Chrome**: Open the HTTPS URL (or ADB-forwarded `localhost:4173`), tap **Menu (⋮) → Install app / Add to Home screen**, and launch in standalone mode.
-5. **Verify Offline Mode**: Stop the FastAPI backend (`Ctrl+C` in Terminal 1), switch your browser/device to Offline / Airplane mode, close and reopen the installed app — all 4 scenarios and tracking variants continue working from cached saved snapshots (clearly labeled **`Offline · Saved Simulation Snapshot`**).
+Full dataset licenses, timestamps, and open-source library attributions are recorded in [DATA_SOURCES.md](DATA_SOURCES.md) and [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md). Key sources include **CelesTrak GP & SOCRATES**, **Jonathan McDowell's GCAT (`psatcat.tsv`)**, **Natural Earth / Natural Earth II**, **NASA Earth Observatory Blue Marble**, **GeoNames**, **LGD/DataMeet/ramSeraph 2023 India District Boundaries**, **OpenStreetMap** (on-demand online tiles only), **Element84 Earth Search STAC**, **MediaPipe Tasks Vision** (Apache-2.0), **CesiumJS** (Apache-2.0), **Three.js** (MIT), and **ULTRON Orb UI** gesture tracker inspiration (MIT).
 
 ---
 
-## Keyboard Controls
+## Known Limitations
 
-- `Space`: Play / Pause simulation clock
-- `Left` / `Right` Arrow: Scrub `-60 s` / `+60 s` (`Shift` + Arrow: `±10 s`)
-- `J`: Jump to closest approach (TCA)
-- `V`: Toggle Globe / Encounter view
-- `R`: Reset view / restore active baseline or replay after Custom TLE screening
+- Public GP/TLE snapshots lack validated covariance matrices and spacecraft dimensions; therefore **`Pc unavailable`** is displayed for public encounters.
+- Orbital positions are SGP4 predictions whose uncertainty grows with element age; they are not real-time telemetry.
+- Re-entry modeling uses an educational `USSA-1976` lumped-mass prototype and is **not** equivalent to NASA ORSAT/DAS or ESA DRAMA/SCARAB.
+- External AI synthesis, live imagery queries, online OSM street tiles, and optional Launch Library 2 / operator health feeds require internet connectivity or configured credentials.
+- Automated verification ran in Windows PowerShell and headless Chromium; **physical webcam gesture ergonomics, physical Android Chrome install/microphone/TTS, and hardware-GPU desktop FPS benchmarks** have not been independently executed on physical test devices.
+- The native PDF report exporter focuses on English-friendly excerpts; preserve chat text for Hindi/Telugu output.
 
 ---
 
-## Automated E2E, Performance & Offline Verification
+## Future Roadmap
 
-```powershell
-node scripts\perf_e2e_verify.mjs
-node scripts\master_e2e_verify.mjs
-```
+See [FUTURE_ROADMAP.md](FUTURE_ROADMAP.md) for planned phases covering validated ESA encounter dataset evaluation, multi-agency covariance ingestion, higher-fidelity atmospheric modeling, hardware-in-the-loop mobile/webcam validation, and enterprise operator integrations.
 
 ---
 
 ## Documentation Index
 
-- [**Start Here (24-Item Grouped Options Menu & Windows Launch)**](START_HERE.md)
-- [**DebrisWatch AI Agent, Imagery & Voice Guide**](docs/AI_AGENT.md)
-- [Mathematical & Physical Models Reference](docs/MATHEMATICAL_MODELS.md)
-- [FastAPI & Offline API Contract](docs/API.md)
-- [Collision Screening & Global Voxel Guide](docs/SCREENING.md)
-- [Re-entry & Ground Exposure Model & Limitations](docs/REENTRY.md)
-- [Architecture & Mermaid Diagram](docs/ARCHITECTURE.md)
-- [Validation & Performance Report](docs/VALIDATION_AND_PERFORMANCE.md)
-- [Brief → Feature → Evidence Checklist](docs/SUBMISSION_CHECKLIST.md)
-- [Attribution & Licenses](docs/ATTRIBUTION.md)
-- [Hosting & Deployment Guide](docs/HOSTING_AND_DEPLOYMENT.md)
-- [Technical Deck Outline (≤10 Slides)](docs/PITCH_DECK_OUTLINE.md)
-- [3-Minute Unedited Pitch Script](docs/PITCH_SCRIPT_3MIN.md)
+- [**ARCHITECTURE.md**](ARCHITECTURE.md) — System architecture & standalone Mermaid diagram
+- [**PROJECT_DOCUMENTATION.md**](PROJECT_DOCUMENTATION.md) — Comprehensive technical & domain documentation
+- [**INSTALLATION.md**](INSTALLATION.md) — Windows setup, PWA install, offline use & `.env` guide
+- [**FEATURES.md**](FEATURES.md) — Honest feature inventory & implementation status
+- [**DATA_SOURCES.md**](DATA_SOURCES.md) — Datasets, timestamps, licenses & attribution
+- [**TESTING.md**](TESTING.md) — Test suites, regression cases & performance measurements
+- [**BUSINESS_USE_CASE.md**](BUSINESS_USE_CASE.md) — Stakeholders, value proposition & civilian safety use cases
+- [**FUTURE_ROADMAP.md**](FUTURE_ROADMAP.md) — Post-hackathon roadmap
+- [**BRUNO_GUIDE.md**](BRUNO_GUIDE.md) — Detailed voice, orb & hand-gesture user guide
+- [**START_HERE.md**](START_HERE.md) — 24-item `•••` menu quick reference
