@@ -12,11 +12,12 @@ import type {
   AIUploadedAttachment,
   SupportedLanguage,
 } from "../types/ai";
+import { apiUrl } from "./apiConfig";
 import type { Satellite } from "./world";
 
 export async function fetchAIStatus(): Promise<AIStatusInfo> {
   try {
-    const res = await fetch("/api/v1/ai/status");
+    const res = await fetch(apiUrl("/api/v1/ai/status"));
     if (res.ok) return (await res.json()) as AIStatusInfo;
   } catch {
     // offline
@@ -38,7 +39,7 @@ export async function fetchEmergencyInvestigation(
   includeDegradedTracking = false
 ): Promise<AIEmergencyInvestigation | null> {
   try {
-    const res = await fetch("/api/v1/ai/investigate-emergency", {
+    const res = await fetch(apiUrl("/api/v1/ai/investigate-emergency"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -303,7 +304,7 @@ export async function sendAIChatStream(opts: ChatOptions): Promise<AIChatRespons
 }
 
 async function readAnswer(opts: ChatOptions, signal: AbortSignal): Promise<AIChatResponse> {
-  const res = await fetch("/api/v1/ai/chat/stream", {
+  const res = await fetch(apiUrl("/api/v1/ai/chat/stream"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

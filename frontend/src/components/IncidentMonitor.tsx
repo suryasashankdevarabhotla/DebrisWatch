@@ -1,3 +1,4 @@
+import { apiUrl } from "../engine/apiConfig";
 import {
   createContext,
   useCallback,
@@ -100,7 +101,7 @@ function useMonitor() {
       ac.signal.addEventListener("abort", abort, { once: true });
       const timeout = setTimeout(abort, 6500);
       try {
-        const res = await fetch("/api/v1/world/health-reports", {
+        const res = await fetch(apiUrl("/api/v1/world/health-reports"), {
           signal: client.signal,
           cache: "no-store",
         });

@@ -1,6 +1,7 @@
 /**
  * Client for Master Integration endpoints with seamless offline snapshot & Web Worker fallback.
  */
+import { apiUrl } from "./apiConfig";
 import type { Satellite } from "./world";
 import type {
   WorkerEncounter,
@@ -183,7 +184,7 @@ export async function loadMasterDemoBundle(): Promise<{
     } catch {
       // fall through
     }
-    const resApi = await fetch("/api/v1/demos/bundle");
+    const resApi = await fetch(apiUrl("/api/v1/demos/bundle"));
     if (!resApi.ok) throw new Error("Master demo bundle unavailable offline or online.");
     return { bundle: (await resApi.json()) as MasterDemoBundle, origin: "online-api" };
   })();
@@ -206,7 +207,7 @@ export async function propagateUncertaintyOnlineOrFallback(
   fallbackSample: UncertaintySummary | null
 ): Promise<{ result: UncertaintySummary; origin: "online" | "offline-cached" }> {
   try {
-    const res = await fetch("/api/v1/uncertainty/propagate", {
+    const res = await fetch(apiUrl("/api/v1/uncertainty/propagate"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -236,7 +237,7 @@ export async function propagateUncertaintyOnlineOrFallback(
 
 export async function importCcsdsOnlineOrOffline(rawText: string): Promise<CCSDSParseSummary> {
   try {
-    const res = await fetch("/api/v1/uncertainty/import-ccsds", {
+    const res = await fetch(apiUrl("/api/v1/uncertainty/import-ccsds"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ raw_text: rawText }),
@@ -369,7 +370,7 @@ export async function runGlobalScreeningHybrid(opts: {
   if (!opts.preferWorker && navigator.onLine && !opts.customTleText && (opts.maxObjects ?? opts.rows.length) <= 4000) {
     try {
       opts.onProgress?.(25, "Running backend vectorized SGP4 spatial screening...");
-      const res = await fetch("/api/v1/screening/global", {
+      const res = await fetch(apiUrl("/api/v1/screening/global"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -444,7 +445,7 @@ export async function screenAscentOnlineOrOffline(
   fallbackList: AscentScreenSummary[]
 ): Promise<AscentScreenSummary> {
   try {
-    const res = await fetch("/api/v1/flight/screen-trajectory", {
+    const res = await fetch(apiUrl("/api/v1/flight/screen-trajectory"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

@@ -45,11 +45,16 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+import os
+
+_raw_cors = os.environ.get("CORS_ORIGINS", "*").strip()
+_cors_origins = [o.strip() for o in _raw_cors.split(",") if o.strip()] or ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 

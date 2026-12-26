@@ -170,6 +170,22 @@ Open **`http://127.0.0.1:4173/`** in Microsoft Edge or Google Chrome (`http://12
 
 ---
 
+## Production Deployment Configuration (Prepared, Not Yet Deployed)
+
+DebrisWatch is ready for split cloud hosting with **zero changes to local development**:
+
+- **Frontend on Vercel** ([`frontend/vercel.json`](frontend/vercel.json)):
+  - Set Vercel **Root Directory** to `frontend`.
+  - Build command: `npm run build` · Output directory: `dist` · Framework: Vite.
+  - Set Environment Variable `VITE_API_BASE_URL` to your hosted Render URL (e.g. `https://debriswatch-api.onrender.com`). Leave unset locally so Vite's `/api` proxy continues routing to `http://127.0.0.1:8000`.
+- **Backend on Render** ([`render.yaml`](render.yaml)):
+  - Blueprint deploys Python `3.12.7` FastAPI service using `pip install -r backend/requirements.txt` and `uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT` with health check `/api/v1/health`.
+  - Set `CORS_ORIGINS` to your deployed Vercel origin (comma-separated) and optionally add `AI_PROVIDER` / `AI_MODEL` / `AI_API_KEY` inside Render's dashboard (never commit real keys).
+- **Static PWA Option** ([`firebase.json`](firebase.json)):
+  - Configured to serve `frontend/dist` at the web root for offline-first static hosting.
+
+---
+
 ## Testing
 
 Detailed verification results, benchmarks, and test commands are documented in [TESTING.md](TESTING.md).

@@ -1,3 +1,4 @@
+import { apiUrl } from "./apiConfig";
 import type {
   ContainmentRegion,
   GeoJSONFeature,
@@ -53,7 +54,7 @@ export async function loadReentryBundle(
   signal?: AbortSignal,
 ): Promise<{ bundle: ReentryPracticeBundle; origin: "online-api" | "offline-snapshot" }> {
   try {
-    const res = await fetch("/api/v1/reentry/presets", { signal });
+    const res = await fetch(apiUrl("/api/v1/reentry/presets"), { signal });
     if (res.ok) {
       return { bundle: (await res.json()) as ReentryPracticeBundle, origin: "online-api" };
     }
@@ -72,7 +73,7 @@ export async function simulateReentryOnline(
   req: ReentrySimulationRequest,
   signal?: AbortSignal,
 ): Promise<ReentryFullAnalysisResult> {
-  const res = await fetch("/api/v1/reentry/simulate", {
+  const res = await fetch(apiUrl("/api/v1/reentry/simulate"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(req),
@@ -189,7 +190,7 @@ export async function evaluateObservationsOnlineOrOffline(
   signal?: AbortSignal,
 ): Promise<{ report: ObservationUpdateReport; origin: "online-api" | "offline-snapshot" }> {
   try {
-    const res = await fetch("/api/v1/reentry/observations", {
+    const res = await fetch(apiUrl("/api/v1/reentry/observations"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

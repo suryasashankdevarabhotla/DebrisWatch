@@ -1,4 +1,5 @@
 import type { OMMJsonObject } from "satellite.js";
+import { apiUrl } from "./apiConfig";
 
 export type Satellite = OMMJsonObject;
 export type WorldEvent = {
@@ -22,7 +23,7 @@ export async function readWorld<T>(
   kind: string,
   signal: AbortSignal,
 ): Promise<Snapshot<T>> {
-  for (const path of [`/api/v1/world/${kind}`, `/data/world-${kind}.json`]) {
+  for (const path of [apiUrl(`/api/v1/world/${kind}`), `/data/world-${kind}.json`]) {
     try {
       const response = await fetch(path, { signal });
       if (response.ok) {

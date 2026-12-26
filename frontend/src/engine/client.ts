@@ -1,3 +1,4 @@
+import { apiUrl } from "./apiConfig";
 import {
   SCHEMA_VERSION,
   type CustomTLEScreenRequest,
@@ -71,7 +72,7 @@ export async function loadScenarioSimulation(
 
     try {
       const resp = await fetch(
-        `/api/v1/scenarios/${encodeURIComponent(scenarioId)}?variant=${encodeURIComponent(variant)}`,
+        apiUrl(`/api/v1/scenarios/${encodeURIComponent(scenarioId)}?variant=${encodeURIComponent(variant)}`),
         { signal: apiAbort.signal }
       );
       clearTimeout(timeoutId);
@@ -109,7 +110,7 @@ export async function loadScenarioSimulation(
 export async function runCustomTLEScreening(
   payload: CustomTLEScreenRequest
 ): Promise<ScenarioSimulationResult> {
-  const resp = await fetch("/api/v1/screen/custom", {
+  const resp = await fetch(apiUrl("/api/v1/screen/custom"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -134,7 +135,7 @@ export async function runCustomTLEScreening(
 export async function evaluateHealthFeedRemote(
   payload: HealthFeedEvalRequest
 ): Promise<HealthFeedEvaluationResult> {
-  const resp = await fetch("/api/v1/health-feed/evaluate", {
+  const resp = await fetch(apiUrl("/api/v1/health-feed/evaluate"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

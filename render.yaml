@@ -1,0 +1,40 @@
+# Render Blueprint — DebrisWatch Python FastAPI Simulation Backend
+# Documentation: https://render.com/docs/blueprint-spec
+# NOTE: Do not commit real API keys here. Set secrets in the Render dashboard.
+
+services:
+  - type: web
+    name: debriswatch-api
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: pip install --upgrade pip && pip install -r backend/requirements.txt
+    startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: DEBRISWATCH_ENABLE_AI
+        value: "1"
+      - key: DEBRISWATCH_ENABLE_MASTER
+        value: "1"
+      - key: DEBRISWATCH_ENABLE_REENTRY
+        value: "1"
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: VOICE_PROVIDER
+        value: browser
+      - key: COPERNICUS_API_URL
+        value: https://earth-search.aws.element84.com/v1/search
+      # Optional external LLM / Vision provider keys (configure in Render dashboard):
+      - key: AI_PROVIDER
+        sync: false
+      - key: AI_MODEL
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_BASE_URL
+        sync: false
+      - key: VISION_MODEL
+        sync: false

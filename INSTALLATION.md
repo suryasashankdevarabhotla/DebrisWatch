@@ -140,7 +140,17 @@ Precomputed bundles are already committed in `frontend/public/data/`. To regener
 
 ---
 
-## 9. Common Troubleshooting
+## 9. Production Hosting Configuration (Vercel + Render — Ready, Not Deployed)
+
+Local development leaves `VITE_API_BASE_URL` unset so `/api/*` flows through Vite's proxy to `http://127.0.0.1:8000`. For hosted production:
+
+1. **Render (Python FastAPI Backend):** Connect this repository using [`render.yaml`](render.yaml) (Python `3.12.7`, health check `/api/v1/health`). Set `CORS_ORIGINS` to your Vercel domain (e.g., `https://debriswatch.vercel.app`). Configure optional `AI_*` keys only in Render Environment Variables.
+2. **Vercel (React + Vite PWA Frontend):** Import this repository with **Root Directory** set to `frontend` ([`frontend/vercel.json`](frontend/vercel.json) configures SPA rewrites and PWA/binary/WASM headers). Add `VITE_API_BASE_URL=https://<your-render-service>.onrender.com` and deploy.
+3. **Firebase Hosting (Static PWA Only):** [`firebase.json`](firebase.json) is also prepared to serve `frontend/dist` at the web root for offline-only hosting.
+
+---
+
+## 10. Common Troubleshooting
 
 - **Port `4173` or `8000` already in use:** Stop the previous server window or run `Get-NetTCPConnection -LocalPort 4173,8000 -ErrorAction SilentlyContinue`.
 - **Stale cached frontend after rebuilding:** Rebuild (`npm.cmd run build`), close old app tabs, restart Vite preview, and hard-reload (`Ctrl+Shift+R`).
